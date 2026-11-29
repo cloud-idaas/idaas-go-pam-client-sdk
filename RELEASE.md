@@ -34,9 +34,45 @@
 1. Select the release version and review its exact source revision.
 2. Confirm the public repository, dependency versions and module paths are
    available without private credentials.
-3. Create the version tag and release through the project's delivery process.
-4. Install the actual version from a clean consumer without local workspaces
-   or replace directives, then build and test it.
+3. In a clean public checkout, create an annotated tag on the reviewed public
+   `main` commit. Replace both placeholders below; do not move an existing tag.
+
+   ```sh
+   version='<release-version>'
+   revision='<reviewed-public-commit-sha>'
+   git fetch origin main --tags
+   git merge-base --is-ancestor "$revision" origin/main
+   git tag -a "$version" "$revision" -m "$version"
+   git -c push.followTags=false push https://github.com/cloud-idaas/idaas-go-pam-client-sdk.git "refs/tags/$version:refs/tags/$version"
+   ```
+
+4. Confirm every CI job passed for the selected SHA. If that exact revision has
+   no completed run, dispatch [CI](.github/workflows/ci.yml) against the tag and
+   wait for all jobs. In GitHub Releases,
+   create a release from the existing tag, summarize its user-visible changes,
+   and mark prerelease versions accordingly. This library is distributed through
+   its Go module tag; a compiled SDK binary is not required.
+5. Verify the actual version with a fresh consumer and module cache:
+
+   ```sh
+   consumer_dir=$(mktemp -d)
+   (
+     cd "$consumer_dir"
+     export GOWORK=off GOMODCACHE="$consumer_dir/modcache"
+     export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+     export GOPRIVATE= GONOPROXY= GONOSUMDB=
+     go mod init example.com/pam-release-check
+     go get "github.com/cloud-idaas/idaas-go-pam-client-sdk@$version"
+     printf 'package main\nimport _ "github.com/cloud-idaas/idaas-go-pam-client-sdk"\nfunc main() {}\n' > main.go
+     go mod verify
+     go build ./...
+     go list -m github.com/cloud-idaas/idaas-go-pam-client-sdk github.com/cloud-idaas/idaas-go-core-sdk
+   )
+   ```
+
+   Confirm the selected PAM version and required Core version are reported,
+   with no local `replace` directives. Download/compilation checks do not
+   substitute for real-service acceptance.
 
 The CI consumer uses a temporary local binding to verify package consumption;
 it does not prove that a published version can be downloaded. The CI workflow

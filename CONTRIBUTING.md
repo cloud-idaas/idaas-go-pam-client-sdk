@@ -26,7 +26,7 @@ import path.
 | `config.go`, `builder.go` | Construction and configuration resolution |
 | `client.go` | Client state, lifecycle and business methods |
 | `transport.go` | Shared HTTP execution and request authentication |
-| `safe_http.go` | PAM-owned HTTP transport, redirect policy and network error classification |
+| `http_budget.go` | Whole-request deadline and PAM timeout classification over Core's default transport |
 | `models.go` | Public request and response types |
 | `request.go` | Input validation, payload and query encoding |
 | `response.go` | Private wire decoding and response validation |

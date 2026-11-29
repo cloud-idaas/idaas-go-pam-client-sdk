@@ -16,7 +16,7 @@ func (c *Client) request(ctx context.Context, method enums.HttpMethod, path stri
 	}
 	request := &domain.HttpRequest{
 		Method: method, URL: c.baseURL + path,
-		Headers: map[string]string{"Accept": "application/json"}, QueryParams: query,
+		Headers: map[string]string{"Accept": "application/json", "User-Agent": c.userAgent}, QueryParams: query,
 	}
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -47,7 +47,7 @@ func (c *Client) request(ctx context.Context, method enums.HttpMethod, path stri
 	if err := c.checkOpen(ctx); err != nil {
 		return nil, err
 	}
-	response, err := c.http.ExecuteContext(ctx, request)
+	response, err := c.executeHTTP(ctx, request)
 	if err != nil {
 		return nil, dependencyError(err)
 	}

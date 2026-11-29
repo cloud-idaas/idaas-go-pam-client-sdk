@@ -31,10 +31,10 @@ before accepting sensitive reports.
 
 ## PAM default transport
 
-When `Config.HTTPClient` is nil, PAM creates an internal HTTP implementation of
-Core's public interface. See [client configuration](README.md#customize-a-client)
+When `Config.HTTPClient` is nil, PAM creates a Core beta.2 HTTP client. See [client configuration](README.md#customize-a-client)
 for HTTP options. Certificate verification is enabled by default. The transport
-applies configured timeouts, follows at most four same-origin redirects, limits
+uses Core phase limits plus PAM's whole-request deadline, rejects redirect URL
+userinfo and cross-origin destinations, follows at most four same-origin redirects, limits
 response bodies to 4 MiB and supports idle connection cleanup. Injected HTTP
 clients retain their own transport policy and must enforce equivalent credential
 protection.

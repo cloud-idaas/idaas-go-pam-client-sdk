@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/cloud-idaas/idaas-go-core-sdk/enums"
 	corehttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
@@ -16,13 +17,15 @@ import (
 // A Client supports concurrent calls; injected dependencies must do so as well.
 // Do not copy a Client or modify request values while a call is in progress.
 type Client struct {
-	baseURL   string
-	provider  coreprovider.IDaaSCredentialProvider
-	http      corehttp.HttpClient
-	logger    corelogger.Logger
-	ownedHTTP bool
-	mu        sync.RWMutex
-	closed    bool
+	baseURL     string
+	provider    coreprovider.IDaaSCredentialProvider
+	http        corehttp.HttpClient
+	logger      corelogger.Logger
+	ownedHTTP   bool
+	httpTimeout time.Duration
+	userAgent   string
+	mu          sync.RWMutex
+	closed      bool
 }
 
 // Close releases SDK-owned idle connections and is concurrent-safe and idempotent.

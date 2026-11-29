@@ -131,7 +131,9 @@ go run .
 
 ## 常用操作
 
-下面的函数可放入快速开始的 `main.go`，复用其 import。切换到这些操作时，删除 `run` 开头读取和检查 `PAM_CREDENTIAL_IDENTIFIER` 的代码；保留 Core 初始化、客户端创建、关闭和 context 设置，用下表中的调用替换 API Key 查询及其后的返回逻辑，并替换各示例中的业务标识。
+下面的函数可放入快速开始的 `main.go`。切换到这些操作时，删除 `run` 开头读取和检查 `PAM_CREDENTIAL_IDENTIFIER` 的代码；保留 Core 初始化、客户端创建、关闭和 context 设置，用下表中的调用替换 API Key 查询及其后的返回逻辑，并替换各示例中的业务标识。
+
+按所选示例调整 import。使用 `generateJWT`、`checkToken` 或 `obtainSTS` 时，如果保留的其他代码未使用 `errors`，请删除该 import。
 
 | 示例 | `run` 中的调用 |
 | --- | --- |
@@ -301,7 +303,9 @@ client, err := pam.NewBuilder().
 
 显式提供端点、实例 ID 和 Provider 时，无需初始化 Core 工厂；缺少任一项时需先初始化 Core，以补齐配置。
 
-`HTTPConfiguration` 仅作用于 SDK 自建 HTTP 客户端，默认连接超时为 5 秒、整个 HTTP 请求超时为 10 秒，可通过 context 提前取消或限时。配置的继承与覆盖规则见 [Config 说明](config.go)。注入的 HTTP 客户端和 Provider 使用各自的传输配置。
+`HTTPConfiguration` 的传输选项作用于 SDK 自建客户端。PAM 复用 Core HTTP 传输，同时保留默认 10 秒的整个 HTTP 请求预算、5 秒连接超时及 Core 阶段期限；可通过 context 提前取消或限时。注入的 HTTP 客户端和 Provider 保留各自的传输配置，配置继承与覆盖规则见 [Config 说明](config.go)。
+
+PAM 请求的单个 User-Agent 包含 `idaas-go-core-sdk/<Core 版本>` 和 `idaas-go-pam-client-sdk/<PAM 版本>`，两个组件独立读取自身实际模块版本；源码构建未注入版本时降级为 `0.0.0-dev`。hostname、应用和部署信息使用最终生效的 Core HTTP 配置，显式关闭 hostname 同样生效。PAM 在客户端构造时生成一次请求头，传给默认及自定义 HTTP 客户端；Core 取票请求仅包含其适用组件。自定义传输须发送所交付的请求头，或遵循其公开的显式覆盖约定。
 
 Client 可并发复用，不要复制客户端或在请求完成前修改请求数据；Builder 不支持并发配置。应用退出前先等待业务请求结束，再调用 `Close()`。它不会取消或等待进行中的请求，也不会关闭调用方注入的依赖。更多生命周期约定见[包文档](doc.go)。
 

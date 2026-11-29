@@ -131,7 +131,9 @@ A successful request prints `API key retrieved`. Access the actual key through `
 
 ## Common operations
 
-Add the following functions to the quick start's `main.go`, reusing its imports. To switch operations, remove the code at the start of `run` that reads and checks `PAM_CREDENTIAL_IDENTIFIER`. Keep Core initialization, client construction and cleanup, and context setup. Replace the API Key query and the remaining return logic with one of the calls below, and replace each example's business identifiers.
+Add the following functions to the quick start's `main.go`. To switch operations, remove the code at the start of `run` that reads and checks `PAM_CREDENTIAL_IDENTIFIER`. Keep Core initialization, client construction and cleanup, and context setup. Replace the API Key query and the remaining return logic with one of the calls below, and replace each example's business identifiers.
+
+Adjust imports for the selected example. For `generateJWT`, `checkToken`, or `obtainSTS`, remove the `errors` import unless other retained code uses it.
 
 | Example | Call from `run` |
 | --- | --- |
@@ -301,7 +303,9 @@ client, err := pam.NewBuilder().
 
 Supplying the endpoint, instance ID and provider lets you construct a client without initializing the Core factory. If any is missing, initialize Core first to supply the missing configuration.
 
-`HTTPConfiguration` applies only to SDK-created HTTP clients. The default connection timeout is 5 seconds, and the entire HTTP request timeout is 10 seconds. Use a context to cancel or impose an earlier deadline. See [Config](config.go) for inheritance and override rules. Injected HTTP clients and providers use their own transport configuration.
+Transport settings in `HTTPConfiguration` apply to SDK-created HTTP clients. PAM reuses the Core SDK transport and preserves its own default whole-request timeout of 10 seconds, in addition to the 5-second connection timeout and Core phase limits. Use a context to cancel or impose an earlier deadline. Injected HTTP clients and providers retain their own transport settings. See [Config](config.go) for inheritance and override rules.
+
+PAM requests carry one User-Agent containing `idaas-go-core-sdk/<Core version>` and `idaas-go-pam-client-sdk/<PAM version>`. Each component uses its own installed module version; source builds fall back to `0.0.0-dev` unless stamped. Hostname, application and deployment metadata use the effective Core HTTP configuration, including explicit hostname disabling. PAM constructs the header once per client and passes it to both default and injected HTTP clients. Core token requests keep their own applicable components. Custom transports must honor the supplied header or their documented explicit override policy.
 
 Reuse clients concurrently; do not copy clients or modify request data before a call returns. Builders do not support concurrent configuration. Wait for application requests to finish before calling `Close()`. It does not cancel or wait for in-flight requests, or close caller-injected dependencies. See the [package documentation](doc.go) for further lifecycle conventions.
 

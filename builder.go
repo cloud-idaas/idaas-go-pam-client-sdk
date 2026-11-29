@@ -43,9 +43,9 @@ func (b *Builder) HTTPClient(value corehttp.HttpClient) *Builder {
 	return b
 }
 
-// HTTPConfiguration sets options for an SDK-owned HTTP client.
-// Timeouts use milliseconds. Build copies the configuration; an injected
-// HTTP client is not reconfigured.
+// HTTPConfiguration sets transport options and request User-Agent metadata.
+// Timeouts use milliseconds. Build copies the configuration. Transport options
+// apply only to SDK-owned clients; request metadata also reaches injected clients.
 func (b *Builder) HTTPConfiguration(value *coreconfig.HttpConfiguration) *Builder {
 	b.config.HTTPConfiguration = value
 	return b

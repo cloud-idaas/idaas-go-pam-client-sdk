@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/go_pam_client_dev_ql]
   pull_request:
   workflow_dispatch:
 

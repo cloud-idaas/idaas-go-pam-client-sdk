@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"time"
 
 	coreconfig "github.com/cloud-idaas/idaas-go-core-sdk/config"
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
@@ -31,14 +32,16 @@ type Config struct {
 	// Nil creates a PAM-owned client with same-origin redirects only.
 	// Injected clients and provider transports remain caller-managed.
 	HTTPClient corehttp.HttpClient
-	// HTTPConfiguration supplies options for an SDK-created HTTP client.
+	// HTTPConfiguration supplies transport options and request User-Agent metadata.
 	// Timeouts use milliseconds; zero selects defaults and negative values are invalid.
 	// ConnectTimeout defaults to 5000ms. ReadTimeout defaults to 10000ms and limits
 	// response-header waiting and the entire HTTP request, including body reading.
 	// Request contexts can impose an earlier deadline, including credential retrieval.
 	// When Core supplies missing required settings, nil inherits its HTTP configuration.
 	// Explicit HTTP configuration is not merged with Core configuration.
-	// Configuration is copied at construction and does not reconfigure injected clients.
+	// Configuration is copied at construction. Transport options do not reconfigure
+	// injected clients; User-Agent metadata is included in requests to both kinds
+	// of client. An injected transport remains responsible for sending the header.
 	HTTPConfiguration *coreconfig.HttpConfiguration
 	// Logger receives SDK events. Nil uses Core's default logger, which drops INFO.
 	// An injected logger remains caller-owned.
@@ -104,19 +107,25 @@ func NewClient(cfg Config) (*Client, error) {
 	if err := validateHTTPConfig(httpConfig); err != nil {
 		return nil, err
 	}
+	userAgent, err := buildPAMUserAgent(httpConfig)
+	if err != nil {
+		return nil, err
+	}
 	ownedHTTP := cfg.HTTPClient == nil
 	if ownedHTTP {
-		cfg.HTTPClient = newSafeHTTPClient(httpConfig)
+		cfg.HTTPClient = corehttp.NewDefaultHttpClientWithOptions(httpConfig.ConnectTimeout, httpConfig.ReadTimeout, httpConfig.UnsafeIgnoreSSLCert)
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = corelogger.Default()
 	}
 	return &Client{
-		baseURL:   endpoint + "/v2/" + escapeSegment(cfg.IDaaSInstanceID),
-		provider:  cfg.CredentialProvider,
-		http:      cfg.HTTPClient,
-		logger:    cfg.Logger,
-		ownedHTTP: ownedHTTP,
+		baseURL:     endpoint + "/v2/" + escapeSegment(cfg.IDaaSInstanceID),
+		provider:    cfg.CredentialProvider,
+		http:        cfg.HTTPClient,
+		logger:      cfg.Logger,
+		ownedHTTP:   ownedHTTP,
+		httpTimeout: time.Duration(httpConfig.ReadTimeout) * time.Millisecond,
+		userAgent:   userAgent,
 	}, nil
 }
 
@@ -143,7 +152,7 @@ func validateHTTPConfig(cfg *coreconfig.HttpConfiguration) error {
 	if cfg != nil && (cfg.ConnectTimeout < 0 || cfg.ReadTimeout < 0) {
 		return configError("HTTP timeouts must be nonnegative milliseconds")
 	}
-	return nil
+	return coreconfig.ValidateUserAgentConfiguration(cfg)
 }
 
 func normalizeEndpoint(raw string) (string, error) {
