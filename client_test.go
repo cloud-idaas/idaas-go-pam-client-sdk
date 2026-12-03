@@ -85,8 +85,20 @@ func TestBusinessMethodsProtocol(t *testing.T) {
 		{"sts", "GET", "/cloudAccountRoles/_/actions/obtainAccessCredential", url.Values{"cloudAccountRoleExternalId": {"role +/"}}, nil,
 			`{"cloudAccountRoleAccessCredential":{"awsStsToken":{"accessKeyId":"test-id"}}}`, true,
 			func(c *pam.Client) (interface{}, error) { return c.ObtainAccessCredential(ctx, "role +/") }},
+		{"sts-minimum-duration", "GET", "/cloudAccountRoles/_/actions/obtainAccessCredential", url.Values{"cloudAccountRoleExternalId": {"role +/"}, "durationSeconds": {"900"}}, nil,
+			`{"cloudAccountRoleAccessCredential":{"awsStsToken":{"accessKeyId":"test-id"}}}`, true,
+			func(c *pam.Client) (interface{}, error) {
+				return c.ObtainAccessCredentialWithDuration(ctx, "role +/", 900)
+			}},
+		{"sts-maximum-duration", "GET", "/cloudAccountRoles/_/actions/obtainAccessCredential", url.Values{"cloudAccountRoleExternalId": {"role +/"}, "durationSeconds": {"43200"}}, nil,
+			`{"cloudAccountRoleAccessCredential":{"awsStsToken":{"accessKeyId":"test-id"}}}`, true,
+			func(c *pam.Client) (interface{}, error) {
+				return c.ObtainAccessCredentialWithDuration(ctx, "role +/", 43200)
+			}},
 	}
+	covered := make(map[string]bool)
 	for _, test := range tests {
+		covered[test.path] = true
 		t.Run(test.name, func(t *testing.T) {
 			operation, exists := operations[test.path]
 			if !exists || operation.HTTP.Method != test.method || operation.HTTP.Bearer != test.auth {
@@ -191,7 +203,7 @@ func TestBusinessMethodsProtocol(t *testing.T) {
 			}
 		})
 	}
-	if len(tests) != len(operations) {
+	if len(covered) != len(operations) {
 		t.Fatal("every public operation must have a protocol scenario")
 	}
 }

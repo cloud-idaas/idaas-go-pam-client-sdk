@@ -151,6 +151,10 @@ func TestOtherInputValidation(t *testing.T) {
 		func() error { return client.RevokeAuthenticationTokenByConsumer(ctx, "", "provider") },
 		func() error { return client.ReinstateAuthenticationTokenByConsumer(ctx, "consumer", "") },
 		func() error { _, e := client.ObtainAccessCredential(ctx, ""); return e },
+		func() error { _, e := client.ObtainAccessCredentialWithDuration(ctx, "role", 0); return e },
+		func() error { _, e := client.ObtainAccessCredentialWithDuration(ctx, "role", 899); return e },
+		func() error { _, e := client.ObtainAccessCredentialWithDuration(ctx, "role", 43201); return e },
+		func() error { _, e := client.ObtainAccessCredentialWithDuration(ctx, "role", -1); return e },
 	}
 	for _, call := range invalid {
 		var configError *coreerrors.ConfigError

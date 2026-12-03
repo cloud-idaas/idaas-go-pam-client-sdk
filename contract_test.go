@@ -19,6 +19,7 @@ type publicOperation struct {
 		Bearer bool   `json:"bearer"`
 	} `json:"http"`
 	Required      []string `json:"required"`
+	GoVariants    []string `json:"goVariants"`
 	Result        string   `json:"result"`
 	ImplementedIn []string `json:"implementedIn"`
 }
@@ -76,6 +77,15 @@ func TestPublicContractSurface(t *testing.T) {
 			t.Fatalf("missing or duplicate Go operation %q", operation.ID)
 		}
 		seen[method.Name] = true
+		for _, name := range operation.GoVariants {
+			variant, ok := client.MethodByName(name)
+			if !ok || seen[name] || variant.Type.NumIn() != 4 || variant.Type.In(1) != contextType ||
+				variant.Type.In(2).Kind() != reflect.String || variant.Type.In(3).Kind() != reflect.Int ||
+				variant.Type.NumOut() != 2 || variant.Type.Out(0) != method.Type.Out(0) || variant.Type.Out(1) != errorType {
+				t.Fatalf("invalid Go method variant %s for %s", name, operation.ID)
+			}
+			seen[name] = true
+		}
 		if method.Type.NumIn() < 2 || method.Type.In(1) != contextType || method.Type.NumOut() == 0 || method.Type.Out(method.Type.NumOut()-1) != errorType {
 			t.Fatalf("%s must accept context first and return error last", method.Name)
 		}

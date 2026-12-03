@@ -46,7 +46,7 @@ applies to Developer API calls; credential providers manage their own transports
 | `token-lifecycle` | Same as `generate-jwt` | Generates a token, validates it, revokes it, validates inactive, reinstates it, validates active and finally revokes it |
 | `consumer-lifecycle` | Same as `generate-jwt` | Generates a token for a unique consumer, revokes/reinstates that consumer's tokens, checks state and finally revokes the generated token |
 | `list-tokens` | `PAM_CREDENTIAL_PROVIDER_IDENTIFIER`, `PAM_CONSUMER_ID` | Follows pagination and reports only the total number of tokens |
-| `obtain-sts` | `PAM_ROLE_EXTERNAL_ID` | Reports which cloud STS objects are present |
+| `obtain-sts` | `PAM_ROLE_EXTERNAL_ID` | Optionally requests a specific STS duration and shows the returned expiration when present |
 | `explicit-config` | `PAM_CREDENTIAL_IDENTIFIER` | Supplies all required PAM Config fields and queries an API Key |
 | `builder` | `PAM_CREDENTIAL_IDENTIFIER` | Supplies all required settings through Builder and queries an API Key |
 
@@ -59,6 +59,7 @@ go run ./samples/token-lifecycle
 go run ./samples/consumer-lifecycle
 go run ./samples/list-tokens
 go run ./samples/obtain-sts
+go run ./samples/obtain-sts --duration-seconds 1800
 go run ./samples/explicit-config
 go run ./samples/builder
 ```

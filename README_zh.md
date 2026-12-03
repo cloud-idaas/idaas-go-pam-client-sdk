@@ -240,6 +240,7 @@ func checkToken(ctx context.Context, client *pam.Client, token string) error {
 
 ```go
 func obtainSTS(ctx context.Context, client *pam.Client) error {
+	// 指定 STS 有效期时，可改用 client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600)。
 	result, err := client.ObtainAccessCredential(ctx, "your-cloud-role-external-id")
 	if err != nil {
 		return err

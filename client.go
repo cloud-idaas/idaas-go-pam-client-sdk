@@ -3,6 +3,7 @@ package pam
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -246,14 +247,30 @@ func (c *Client) consumerAction(ctx context.Context, action, consumerID, identif
 // Validate required fields and effective expiration before use, or use a cloud
 // adapter. See CloudAccountRoleAccessCredential for response field semantics.
 func (c *Client) ObtainAccessCredential(ctx context.Context, roleExternalID string) (*CloudAccountRoleAccessCredential, error) {
+	return c.obtainAccessCredential(ctx, roleExternalID, nil)
+}
+
+// ObtainAccessCredentialWithDuration requests an STS lifetime of 900 to 43200 seconds.
+// The service determines the credential's actual expiration.
+func (c *Client) ObtainAccessCredentialWithDuration(ctx context.Context, roleExternalID string, durationSeconds int) (*CloudAccountRoleAccessCredential, error) {
+	return c.obtainAccessCredential(ctx, roleExternalID, &durationSeconds)
+}
+
+func (c *Client) obtainAccessCredential(ctx context.Context, roleExternalID string, durationSeconds *int) (*CloudAccountRoleAccessCredential, error) {
 	if err := c.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if err := required(roleExternalID, "cloudAccountRoleExternalId"); err != nil {
 		return nil, err
 	}
-	response, err := c.request(ctx, enums.HttpMethodGet, "/cloudAccountRoles/_/actions/obtainAccessCredential", nil,
-		url.Values{"cloudAccountRoleExternalId": {roleExternalID}}, true)
+	query := url.Values{"cloudAccountRoleExternalId": {roleExternalID}}
+	if durationSeconds != nil {
+		if *durationSeconds < 900 || *durationSeconds > 43200 {
+			return nil, configError("durationSeconds must be between 900 and 43200")
+		}
+		query.Set("durationSeconds", strconv.Itoa(*durationSeconds))
+	}
+	response, err := c.request(ctx, enums.HttpMethodGet, "/cloudAccountRoles/_/actions/obtainAccessCredential", nil, query, true)
 	if err != nil {
 		return nil, err
 	}

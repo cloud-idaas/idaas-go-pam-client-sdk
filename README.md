@@ -240,6 +240,7 @@ Single-token operations take the **token value, not its Token ID**. Their last a
 
 ```go
 func obtainSTS(ctx context.Context, client *pam.Client) error {
+	// To request a specific STS lifetime, use client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600).
 	result, err := client.ObtainAccessCredential(ctx, "your-cloud-role-external-id")
 	if err != nil {
 		return err

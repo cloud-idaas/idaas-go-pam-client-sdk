@@ -298,6 +298,8 @@
       ],
       "result": "cloudAccountRoleAccessCredential",
       "optional": [],
+      "optionalByLanguage": {"go": ["durationSeconds"]},
+      "goVariants": ["ObtainAccessCredentialWithDuration"],
       "implementedIn": [
         "go",
         "typescript"
