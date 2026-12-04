@@ -166,7 +166,8 @@ def check_construction(contract, language, source):
 def check_contract(contract, language, source):
     """Validate declared availability as well as canonical language name mappings."""
     class_name = contract["clients"][language].rsplit(".", 1)[-1]
-    methods = public_methods(language, source, class_name)
+    declarations = public_declarations(language, source, class_name)
+    methods = {name for kind, name, _ in declarations if kind == "instance"}
     checked = 0
     unavailable = 0
     for operation in contract["operations"]:
@@ -174,7 +175,8 @@ def check_contract(contract, language, source):
         expected = (re.sub(r"(?<!^)(?=[A-Z])", "_", operation_id).lower()
                     if language == "python" else operation_id)
         actual = operation["bindings"][language]
-        if actual != expected:
+        signature = operation.get("signatures", {}).get(language)
+        if actual != expected and not signature:
             raise ValueError(f"{language}: {operation_id} maps to {actual}, expected {expected}")
         implemented = operation["implementedIn"]
         if (len(implemented) != len(set(implemented))
@@ -184,6 +186,11 @@ def check_contract(contract, language, source):
         if language in implemented:
             if actual not in methods:
                 raise ValueError(f"{language}: missing public instance method {class_name}.{actual}")
+            if signature and not any(
+                parameter_shape(language, node) == signature
+                for kind, name, node in declarations if kind == "instance" and name == actual
+            ):
+                raise ValueError(f"{language}: unexpected signature for {actual}")
             checked += 1
         else:
             if actual in methods:

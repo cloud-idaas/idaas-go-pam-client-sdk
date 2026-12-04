@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -30,6 +31,7 @@ func TestConfigValidation(t *testing.T) {
 		{"missing instance", func(c *pam.Config) { c.IDaaSInstanceID = "" }},
 		{"missing provider", func(c *pam.Config) { c.CredentialProvider = nil }},
 		{"blank endpoint", func(c *pam.Config) { c.DeveloperAPIEndpoint = " " }},
+		{"plaintext endpoint", func(c *pam.Config) { c.DeveloperAPIEndpoint = "http://pam.example.test" }},
 		{"blank instance", func(c *pam.Config) { c.IDaaSInstanceID = "\t" }},
 		{"typed nil provider", func(c *pam.Config) { c.CredentialProvider = nilProvider }},
 		{"typed nil HTTP", func(c *pam.Config) { c.HTTPClient = nilHTTP }},
@@ -92,7 +94,7 @@ func TestBuilderAndOwnedResources(t *testing.T) {
 	if h.closed != 0 {
 		t.Fatal("caller-owned resource closed")
 	}
-	owned, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: "http://127.0.0.1", IDaaSInstanceID: "..", CredentialProvider: p, HTTPConfiguration: &coreconfig.HttpConfiguration{}})
+	owned, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: "https://127.0.0.1", IDaaSInstanceID: "..", CredentialProvider: p, HTTPConfiguration: &coreconfig.HttpConfiguration{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,25 +109,92 @@ func TestBuilderAndOwnedResources(t *testing.T) {
 	}
 }
 
-func TestFactoryConfigurationCombinations(t *testing.T) {
+func initTestFactory(t *testing.T, endpoint string, coreHTTP *fakeHTTP) {
+	t.Helper()
 	factory.Reset()
 	t.Cleanup(factory.Reset)
 	t.Setenv("PAM_UNIT_CLIENT_SECRET", "fixed-unit-secret")
+	f := factory.GetInstance().WithHttpClient(coreHTTP) //nolint:staticcheck // Core's test HTTP injection is available only through the instance API.
+	if err := f.Initialize(&coreconfig.IDaaSClientConfig{
+		ClientId: "unit-client", InstanceId: "factory-instance", DeveloperApiEndpoint: endpoint, IssuerEndpoint: "https://auth.example.test", TokenEndpoint: "https://auth.example.test/token", Scope: "urn:unit|read",
+		AllowInsecureEndpoint: strings.HasPrefix(endpoint, "http://"),
+		HttpConfiguration:     &coreconfig.HttpConfiguration{ConnectTimeout: 5000, ReadTimeout: 10000},
+		AuthnConfiguration:    &coreconfig.IdentityAuthenticationConfiguration{AuthnMethod: enums.TokenAuthnMethodClientSecretPost, IdentityType: enums.AuthenticationIdentityClient, ClientSecretEnvVarName: "PAM_UNIT_CLIENT_SECRET"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInheritedPlaintextEndpointDoesNotRequestPAMCredential(t *testing.T) {
+	h := &fakeHTTP{handle: func(context.Context, *domain.HttpRequest) (*domain.HttpResponse, error) {
+		return response(`{"access_token":"synthetic","token_type":"Bearer","expires_in":3600}`), nil
+	}}
+	initTestFactory(t, "http://pam.example.test", h)
+	before := atomic.LoadInt64(&h.calls)
+	client, err := pam.NewDefaultClient()
+	var invalid *coreerrors.ConfigError
+	if client != nil || !errors.As(err, &invalid) || atomic.LoadInt64(&h.calls) != before {
+		t.Fatal("inherited plaintext endpoint must fail before PAM credential resolution")
+	}
+}
+
+func TestFactoryConfigurationCombinations(t *testing.T) {
 	var tokenRequests int64
+	var offline int32
 	coreHTTP := &fakeHTTP{handle: func(_ context.Context, r *domain.HttpRequest) (*domain.HttpResponse, error) {
 		atomic.AddInt64(&tokenRequests, 1)
+		if atomic.LoadInt32(&offline) != 0 {
+			return nil, errors.New("offline")
+		}
 		if r.URL != "https://auth.example.test/token" {
 			return nil, fmt.Errorf("unexpected token URL")
 		}
 		return response(`{"access_token":"factory-bearer","token_type":"Bearer","expires_in":3600}`), nil
 	}}
-	f := factory.GetInstance().WithHttpClient(coreHTTP) //nolint:staticcheck // Core's test HTTP injection is available only through the instance API.
-	if err := f.Initialize(&coreconfig.IDaaSClientConfig{
-		ClientId: "unit-client", InstanceId: "factory-instance", DeveloperApiEndpoint: "https://factory.example.test", IssuerEndpoint: "https://auth.example.test", TokenEndpoint: "https://auth.example.test/token", Scope: "urn:unit|read",
-		HttpConfiguration:  &coreconfig.HttpConfiguration{ConnectTimeout: 5000, ReadTimeout: 10000},
-		AuthnConfiguration: &coreconfig.IdentityAuthenticationConfiguration{AuthnMethod: enums.TokenAuthnMethodClientSecretPost, IdentityType: enums.AuthenticationIdentityClient, ClientSecretEnvVarName: "PAM_UNIT_CLIENT_SECRET"},
-	}); err != nil {
+	initTestFactory(t, "https://factory.example.test", coreHTTP)
+	atomic.StoreInt32(&offline, 1)
+	before := atomic.LoadInt64(&tokenRequests)
+	anonymousHTTP := &fakeHTTP{handle: func(_ context.Context, r *domain.HttpRequest) (*domain.HttpResponse, error) {
+		if r.Method == enums.HttpMethodGet && r.Headers["Authorization"] == "Bearer factory-bearer" {
+			return response(`{"credentialContent":{"apiKeyContent":{"apiKey":"synthetic"}}}`), nil
+		}
+		if r.Headers["Authorization"] != "" {
+			t.Error("anonymous operation included Authorization")
+		}
+		return response(`{"active":true,"jwtContent":{"jwtValue":"synthetic"}}`), nil
+	}}
+	anonymous, err := pam.NewClient(pam.Config{HTTPClient: anonymousHTTP})
+	if err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = anonymous.Close() })
+	if _, err := anonymous.ValidateAuthenticationToken(context.Background(), "synthetic", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := anonymous.ObtainJWTAuthenticationTokenByDerivedShortToken(context.Background(), "synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt64(&tokenRequests) != before {
+		t.Fatal("anonymous client requested a token for the PAM scope")
+	}
+	if _, err := anonymous.GetAPIKey(context.Background(), "id"); err == nil {
+		t.Fatal("offline credential acquisition succeeded")
+	}
+	atomic.StoreInt32(&offline, 0)
+	before = atomic.LoadInt64(&tokenRequests)
+	var callers sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			if _, err := anonymous.GetAPIKey(context.Background(), "id"); err != nil {
+				t.Errorf("credential retry failed: %v", err)
+			}
+		}()
+	}
+	callers.Wait()
+	if atomic.LoadInt64(&tokenRequests) != before+1 {
+		t.Fatal("concurrent credential retries must share one PAM scope acquisition")
 	}
 	for mask := 0; mask < 8; mask++ {
 		t.Run(fmt.Sprintf("explicit-%03b", mask), func(t *testing.T) {

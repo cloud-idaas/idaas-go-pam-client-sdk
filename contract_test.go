@@ -29,6 +29,15 @@ type publicContract struct {
 	BasePath      string            `json:"basePath"`
 	Clients       map[string]string `json:"clients"`
 	Operations    []publicOperation `json:"operations"`
+	ResponseRules struct {
+		APIKey struct {
+			Examples []struct {
+				Content   json.RawMessage `json:"content"`
+				Key       *string         `json:"key"`
+				ErrorCode string          `json:"errorCode"`
+			} `json:"examples"`
+		} `json:"apiKey"`
+	} `json:"responseRules"`
 }
 
 func readPublicContract(t *testing.T) publicContract {

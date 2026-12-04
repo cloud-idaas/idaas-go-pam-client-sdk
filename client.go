@@ -10,7 +10,6 @@ import (
 	"github.com/cloud-idaas/idaas-go-core-sdk/enums"
 	corehttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
 	corelogger "github.com/cloud-idaas/idaas-go-core-sdk/logger"
-	coreprovider "github.com/cloud-idaas/idaas-go-core-sdk/provider"
 )
 
 // Client calls the PAM Developer API. Construct it with NewClient,
@@ -18,15 +17,15 @@ import (
 // A Client supports concurrent calls; injected dependencies must do so as well.
 // Do not copy a Client or modify request values while a call is in progress.
 type Client struct {
-	baseURL     string
-	provider    coreprovider.IDaaSCredentialProvider
-	http        corehttp.HttpClient
-	logger      corelogger.Logger
-	ownedHTTP   bool
-	httpTimeout time.Duration
-	userAgent   string
-	mu          sync.RWMutex
-	closed      bool
+	baseURL       string
+	getCredential credentialGetter
+	http          corehttp.HttpClient
+	logger        corelogger.Logger
+	ownedHTTP     bool
+	httpTimeout   time.Duration
+	userAgent     string
+	mu            sync.RWMutex
+	closed        bool
 }
 
 // Close releases SDK-owned idle connections and is concurrent-safe and idempotent.
@@ -63,7 +62,8 @@ func (c *Client) checkOpen(ctx context.Context) error {
 }
 
 // GetAPIKey retrieves an API Key by credential identifier.
-// Null apiKeyContent returns nil, nil; missing or malformed fields return an error.
+// It returns nil, nil for explicit null API key content or a complete OAuth client
+// credential with no API key content. Other malformed responses return an error.
 func (c *Client) GetAPIKey(ctx context.Context, credentialIdentifier string) (*string, error) {
 	if err := c.checkOpen(ctx); err != nil {
 		return nil, err

@@ -32,31 +32,32 @@
 ## Publication
 
 1. Select the release version and review its exact source revision.
-2. Confirm the public repository, dependency versions and module paths are
-   available without private credentials.
+2. Confirm anonymous access to the public repository, dependencies and module
+   paths. Verify that every required [CI](.github/workflows/ci.yml) job passed
+   for the exact public commit SHA. If needed, dispatch CI on its branch and
+   check the completed run's SHA before creating the tag.
 3. In a clean public checkout, create an annotated tag on the reviewed public
    `main` commit. Replace both placeholders below; do not move an existing tag.
 
    ```sh
    version='<release-version>'
    revision='<reviewed-public-commit-sha>'
-   git fetch origin main --tags
-   git merge-base --is-ancestor "$revision" origin/main
-   git tag -a "$version" "$revision" -m "$version"
-   git -c push.followTags=false push https://github.com/cloud-idaas/idaas-go-pam-client-sdk.git "refs/tags/$version:refs/tags/$version"
+   git fetch origin main --tags &&
+     git merge-base --is-ancestor "$revision" origin/main &&
+     git tag -a "$version" "$revision" -m "$version" &&
+     git -c push.followTags=false push https://github.com/cloud-idaas/idaas-go-pam-client-sdk.git "refs/tags/$version:refs/tags/$version"
    ```
 
-4. Confirm every CI job passed for the selected SHA. If that exact revision has
-   no completed run, dispatch [CI](.github/workflows/ci.yml) against the tag and
-   wait for all jobs. In GitHub Releases,
-   create a release from the existing tag, summarize its user-visible changes,
+4. Verify that the remote annotated tag resolves to the reviewed SHA. In GitHub
+   Releases, create a release from that tag, summarize its user-visible changes,
    and mark prerelease versions accordingly. This library is distributed through
    its Go module tag; a compiled SDK binary is not required.
 5. Verify the actual version with a fresh consumer and module cache:
 
    ```sh
-   consumer_dir=$(mktemp -d)
    (
+     set -e
+     consumer_dir=$(mktemp -d)
      cd "$consumer_dir"
      export GOWORK=off GOMODCACHE="$consumer_dir/modcache"
      export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org

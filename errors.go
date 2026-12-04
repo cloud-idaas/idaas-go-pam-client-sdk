@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cloud-idaas/idaas-go-core-sdk/cache"
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	coreerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
 )
@@ -63,7 +65,17 @@ func safeText(value string, secrets ...string) string {
 }
 
 // dependencyError rebuilds Core errors with stable classifications and diagnostics.
-func dependencyError(err error) error {
+func dependencyError(err error) (result error) {
+	// Injected errors may contain typed nils whose Error or Unwrap methods panic.
+	defer func() {
+		if recover() != nil || result == nil {
+			result = &diagnosticError{cause: coreerrors.NewHttpError("TransportError", "Invalid dependency error", 0, nil), display: "PAM dependency failed"}
+		}
+	}()
+	return &diagnosticError{cause: classifyDependencyError(err), display: "PAM dependency failed"}
+}
+
+func classifyDependencyError(err error) error {
 	const message = "PAM dependency failed"
 	var cause error
 	switch {
@@ -81,21 +93,40 @@ func dependencyError(err error) error {
 	if errors.As(err, &source) && !isNil(source) {
 		code := source.ErrorCode()
 		requestID := source.RequestId()
-		var oauth *coreerrors.OAuth2Error
 		// The outermost SDK error determines the public classification.
 		switch typed := source.(type) {
+		case *coreerrors.CacheError:
+			switch typed {
+			case cache.ErrRefreshInBackoff, cache.ErrRefreshWaitTimeout, cache.ErrStaleCredentialReturned,
+				cache.ErrRefreshInvalidated, cache.ErrNilRefreshResult, cache.ErrInvalidStaleValueBehavior:
+				return typed
+			}
+			return coreerrors.NewCacheError(code, message, sanitizedDependencyCause(typed.Cause, cause))
+		case *coreerrors.IDaaSUnexpectedError:
+			return coreerrors.NewUnexpectedError(message, sanitizedDependencyCause(typed.Cause, cause))
+		case *coreerrors.ConcurrentOperationError:
+			result := coreerrors.NewConcurrentOperationError(message, cause).WithRequestId(requestID)
+			result.Code = code
+			return result
 		case *coreerrors.ConfigError:
 			result := coreerrors.NewConfigError(code, message, cause)
-			_ = result.WithRequestId(requestID) // Fluent setter returns the embedded ClientError.
-			return result
+			return result.WithRequestId(requestID)
 		case *coreerrors.CredentialError:
 			return coreerrors.NewCredentialError(code, message, cause).WithRequestId(requestID)
 		case *coreerrors.EncodingError:
 			return coreerrors.NewEncodingError(code, message, cause).WithRequestId(requestID)
 		case *coreerrors.ServerError:
-			// Core OAuth 5xx responses retain both ServerError and OAuth2Error.
+			// Core token endpoints classify 5xx causes as OAuth2Error or HttpError.
+			var oauth *coreerrors.OAuth2Error
+			var httpErr *coreerrors.HttpError
 			if errors.As(typed.Cause, &oauth) && !isNil(oauth) {
-				cause = coreerrors.NewOAuth2Error(oauth.HTTPStatus, oauth.OAuthCode, message, "", cause).WithRequestId(requestID)
+				oauthID := oauth.RequestId()
+				if oauthID == "" {
+					oauthID = requestID
+				}
+				cause = coreerrors.NewOAuth2Error(oauth.HTTPStatus, oauth.OAuthCode, message, "", cause).WithRequestId(oauthID)
+			} else if errors.As(typed.Cause, &httpErr) && httpErr != nil {
+				cause = coreerrors.NewHttpError(httpErr.ErrorCode(), message, httpErr.StatusCode, cause).WithRequestId(httpErr.RequestId())
 			}
 			return coreerrors.NewServerError(code, message, typed.StatusCode, cause).WithRequestId(requestID)
 		case *coreerrors.OAuth2Error:
@@ -111,7 +142,16 @@ func dependencyError(err error) error {
 			return coreerrors.NewHttpError(code, message, status, cause).WithRequestId(requestID)
 		}
 	}
-	return coreerrors.NewHttpError("TransportError", message, 0, cause)
+	return coreerrors.NewHttpError("TransportError", message, 0, cause).WithRequestId(coreerrors.RequestIdOf(err))
+}
+
+// Cache and unexpected errors inherit their request ID from the underlying failure.
+func sanitizedDependencyCause(err, fallback error) error {
+	var sdkError coreerrors.IDaaSError
+	if errors.As(err, &sdkError) || coreerrors.RequestIdOf(err) != "" {
+		return dependencyError(err)
+	}
+	return fallback
 }
 
 type safeTimeoutError struct{}
@@ -119,6 +159,17 @@ type safeTimeoutError struct{}
 func (safeTimeoutError) Error() string   { return "PAM request timed out" }
 func (safeTimeoutError) Timeout() bool   { return true }
 func (safeTimeoutError) Temporary() bool { return true }
+
+// Keep remote diagnostics available through Core accessors and errors.As.
+// Default formatting uses only locally generated text.
+type diagnosticError struct {
+	cause   error
+	display string
+}
+
+func (e *diagnosticError) Error() string    { return e.display }
+func (e *diagnosticError) GoString() string { return e.display }
+func (e *diagnosticError) Unwrap() error    { return e.cause }
 
 func httpResponseError(response *domain.HttpResponse, secrets ...string) error {
 	var wire struct {
@@ -139,8 +190,11 @@ func httpResponseError(response *domain.HttpResponse, secrets ...string) error {
 	}
 	requestID := response.RequestId()
 	cause := coreerrors.NewHttpError(code, message, response.StatusCode, nil).WithRequestId(requestID)
+	var classified error
 	if response.StatusCode >= 500 {
-		return coreerrors.NewServerError(code, message, response.StatusCode, cause).WithRequestId(requestID)
+		classified = coreerrors.NewServerError(code, message, response.StatusCode, cause).WithRequestId(requestID)
+	} else {
+		classified = coreerrors.NewClientError(code, message, cause).WithRequestId(requestID)
 	}
-	return coreerrors.NewClientError(code, message, cause).WithRequestId(requestID)
+	return &diagnosticError{cause: classified, display: "PAM request failed (HTTP " + strconv.Itoa(response.StatusCode) + ")"}
 }

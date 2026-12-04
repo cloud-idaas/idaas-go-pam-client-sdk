@@ -231,6 +231,29 @@ func TestAPIKeyNullAndLoggerIsolation(t *testing.T) {
 	}
 }
 
+func TestAPIKeyResponseContract(t *testing.T) {
+	examples := readPublicContract(t).ResponseRules.APIKey.Examples
+	if len(examples) == 0 {
+		t.Fatal("missing API key response contract examples")
+	}
+	for index, tc := range examples {
+		http := &fakeHTTP{handle: func(context.Context, *domain.HttpRequest) (*domain.HttpResponse, error) {
+			return response(`{"credentialContent":` + string(tc.Content) + `}`), nil
+		}}
+		client := newClient(t, &fakeProvider{}, http)
+		key, err := client.GetAPIKey(context.Background(), "example")
+		if !reflect.DeepEqual(key, tc.Key) || (err == nil) != (tc.ErrorCode == "") {
+			t.Fatalf("incorrect result for API key example %d", index)
+		}
+		if err != nil {
+			var credentialError *coreerrors.CredentialError
+			if !errors.As(err, &credentialError) || credentialError.ErrorCode() != tc.ErrorCode || credentialError.RequestId() != "test-request" {
+				t.Fatalf("incorrect diagnostics for API key example %d", index)
+			}
+		}
+	}
+}
+
 func TestHTTPFailuresPreserveDiagnostics(t *testing.T) {
 	for _, status := range []int{301, 401, 403, 500, 503} {
 		provider := &fakeProvider{}

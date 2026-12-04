@@ -87,7 +87,7 @@ changes are visible to validation when the subsequent request completes.
 
 The explicit Config and Builder commands use `errors.Is` for cancellation,
 deadlines and `pam.ErrClosed`, and `errors.As` for Core error classification.
-They report the SDK error code and Request ID without dumping the cause chain.
+They report the error category. Service diagnostic fields may contain sensitive data.
 
 Commands use 30-second operation deadlines. They do not print API Keys, JWTs,
 short tokens, STS secrets or raw responses. STS object presence is not proof of

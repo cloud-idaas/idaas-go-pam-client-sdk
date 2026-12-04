@@ -77,6 +77,10 @@ public SDK revisions in [cross-repo-baselines.json](contracts/cross-repo-baselin
 These checks parse declarations without importing or executing the SDKs.
 They do not compare foreign parameter or return types, default values or response behavior.
 
+For a complete OAuth client credential with omitted `apiKeyContent`, Go returns
+`nil, nil`. The TypeScript beta.5 baseline returns `InvalidResponse` for the same
+input. Keep the Go case in the API key response fixtures when updating baselines.
+
 For a local source checkout, use Python 3.10 or later in a temporary virtual
 environment, install `scripts/requirements-contracts.txt`, and run:
 
@@ -90,7 +94,8 @@ python scripts/check_cross_repo_contract.py --language typescript --repo /path/t
 Local commands inspect the selected checkout, including its working changes;
 CI checks the pinned commit. When changing a baseline, review the source change
 and update `implementedIn` in [pam-api.json](contracts/pam-api.json) if availability
-changes. Every declared implementation must have a matching public method;
+changes. For operations with a declared signature, check the parameter names
+and required argument count. Every declared implementation must have a matching public method;
 unimplemented mappings are reported separately and cannot count as verified methods.
 Construction forms and configuration method names are mapped in
 [pam-construction.json](contracts/pam-construction.json). Go-only configuration

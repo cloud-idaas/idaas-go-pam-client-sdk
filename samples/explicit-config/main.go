@@ -27,7 +27,7 @@ func main() {
 		case errors.Is(err, pam.ErrClosed):
 			fmt.Fprintln(os.Stderr, "PAM client is closed")
 		case errors.As(err, &sdkErr):
-			fmt.Fprintf(os.Stderr, "SDK error: code=%s requestID=%s\n", sdkErr.ErrorCode(), sdkErr.RequestId())
+			fmt.Fprintln(os.Stderr, "IDaaS SDK operation failed")
 		default:
 			fmt.Fprintln(os.Stderr, err)
 		}

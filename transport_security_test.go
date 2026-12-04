@@ -30,6 +30,7 @@ func defaultTransportClient(t *testing.T, endpoint string) (*pam.Client, *fakePr
 		DeveloperAPIEndpoint: endpoint,
 		IDaaSInstanceID:      "transport-instance",
 		CredentialProvider:   provider,
+		HTTPConfiguration:    &coreconfig.HttpConfiguration{UnsafeIgnoreSSLCert: true},
 	})
 	if err != nil {
 		t.Fatal("default transport client construction failed")
@@ -58,7 +59,7 @@ func TestDefaultTransportSameOriginRedirects(t *testing.T) {
 	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var calls int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				atomic.AddInt32(&calls, 1)
 				if !observeShortTokenRequest(t, r) {
 					t.Error("same-origin redirect lost the short-token body")
@@ -94,7 +95,7 @@ func TestDefaultTransportCrossOriginRedirectsNeverReplayShortToken(t *testing.T)
 		for _, second := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 			t.Run(fmt.Sprintf("%d-%d", first, second), func(t *testing.T) {
 				var sourceCalls, targetCalls, leaked int32
-				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					atomic.AddInt32(&targetCalls, 1)
 					if observeShortTokenRequest(t, r) {
 						atomic.StoreInt32(&leaked, 1)
@@ -111,7 +112,7 @@ func TestDefaultTransportCrossOriginRedirectsNeverReplayShortToken(t *testing.T)
 					}
 				}))
 				t.Cleanup(target.Close)
-				source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					atomic.AddInt32(&sourceCalls, 1)
 					if r.URL.Path != "/v2/transport-instance/authenticationTokens/_/actions/obtainJwtByDerivedShortToken" || !observeShortTokenRequest(t, r) {
 						t.Error("original short-token request did not reach its configured endpoint")
@@ -146,11 +147,11 @@ func TestDefaultTransportRejectsCrossOriginBeforeSending(t *testing.T) {
 		for _, authenticated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d-bearer-%t", status, authenticated), func(t *testing.T) {
 				var calls int32
-				target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 					atomic.AddInt32(&calls, 1)
 				}))
 				defer target.Close()
-				source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if authenticated && r.Header.Get("Authorization") != "Bearer test-bearer" {
 						t.Error("original request lost its Bearer credential")
 					}
@@ -180,6 +181,21 @@ func TestDefaultTransportRejectsCrossOriginBeforeSending(t *testing.T) {
 	}
 }
 
+func TestDefaultTransportRejectsUntrustedCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request reached a server with an untrusted certificate")
+	}))
+	defer server.Close()
+	client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	if _, err := client.ValidateAuthenticationToken(context.Background(), "synthetic", nil); err == nil {
+		t.Fatal("expected certificate verification to fail")
+	}
+}
+
 func TestDefaultTransportRejectsTLSDowngrade(t *testing.T) {
 	var calls int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { atomic.AddInt32(&calls, 1) }))
@@ -203,13 +219,13 @@ func TestDefaultTransportCancellationAndTimeout(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(fmt.Sprint(timeout), func(t *testing.T) {
 			entered := make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				close(entered)
 				<-r.Context().Done()
 			}))
 			defer server.Close()
-			options := &coreconfig.HttpConfiguration{}
+			options := &coreconfig.HttpConfiguration{UnsafeIgnoreSSLCert: true}
 			if timeout {
 				options.ReadTimeout = 100
 			}

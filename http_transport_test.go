@@ -28,7 +28,7 @@ func TestCoreTransportResponseLimitsAndTruncation(t *testing.T) {
 		{"truncated", 0, constants.ResponseTruncated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
 				if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || string(body) != `{"token":"synthetic"}` {
 					t.Error("JSON wire encoding changed")
@@ -42,7 +42,7 @@ func TestCoreTransportResponseLimitsAndTruncation(t *testing.T) {
 				_, _ = io.WriteString(w, prefix+strings.Repeat("x", tc.size-len(prefix)-len(suffix))+suffix)
 			}))
 			defer server.Close()
-			client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}})
+			client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}, HTTPConfiguration: &coreconfig.HttpConfiguration{UnsafeIgnoreSSLCert: true}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +64,7 @@ func TestCoreTransportResponseLimitsAndTruncation(t *testing.T) {
 
 func TestCoreTransportPreservesPAMWholeRequestBudget(t *testing.T) {
 	var calls int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&calls, 1)
 		timer := time.NewTimer(250 * time.Millisecond)
 		defer timer.Stop()
@@ -80,7 +80,7 @@ func TestCoreTransportPreservesPAMWholeRequestBudget(t *testing.T) {
 		_, _ = io.WriteString(w, `{"active":true}`)
 	}))
 	defer server.Close()
-	client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}, HTTPConfiguration: &coreconfig.HttpConfiguration{ReadTimeout: 400}})
+	client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}, HTTPConfiguration: &coreconfig.HttpConfiguration{UnsafeIgnoreSSLCert: true, ReadTimeout: 400}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,13 +95,13 @@ func TestCoreTransportPreservesPAMWholeRequestBudget(t *testing.T) {
 }
 
 func TestCoreTransportPAMBodyDeadline(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}, HTTPConfiguration: &coreconfig.HttpConfiguration{ReadTimeout: 100}})
+	client, err := pam.NewClient(pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "instance", CredentialProvider: &fakeProvider{}, HTTPConfiguration: &coreconfig.HttpConfiguration{UnsafeIgnoreSSLCert: true, ReadTimeout: 100}})
 	if err != nil {
 		t.Fatal(err)
 	}

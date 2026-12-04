@@ -28,7 +28,7 @@ func (c *Client) request(ctx context.Context, method enums.HttpMethod, path stri
 	}
 	var accessToken string
 	if authenticated {
-		credential, err := c.provider.GetCredentialWithContext(ctx)
+		credential, err := c.getCredential(ctx)
 		if err != nil {
 			return nil, dependencyError(err)
 		}
@@ -56,16 +56,19 @@ func (c *Client) request(ctx context.Context, method enums.HttpMethod, path stri
 	}
 	if !response.IsSuccess() {
 		if response.StatusCode >= 500 && response.StatusCode < 600 {
-			c.logServerError(ctx, method, path, response)
+			c.logServerError(ctx, method, path, response.StatusCode)
 		}
-		return nil, httpResponseError(response, accessToken)
+		fields, _ := body.(map[string]interface{})
+		token, _ := fields["token"].(string)
+		shortToken, _ := fields["derivedShortToken"].(string)
+		return nil, httpResponseError(response, accessToken, token, shortToken)
 	}
 	return response, nil
 }
 
-func (c *Client) logServerError(ctx context.Context, method enums.HttpMethod, path string, response *domain.HttpResponse) {
+func (c *Client) logServerError(ctx context.Context, method enums.HttpMethod, path string, status int) {
 	// Host logger failures must not replace the original service error.
 	defer func() { _ = recover() }()
 	c.logger.Error(ctx, "PAM API server error", "event", "pam.http.server_error",
-		"method", string(method), "path", path, "http_status", response.StatusCode, "request_id", response.RequestId())
+		"method", string(method), "path", path, "http_status", status)
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/cloud-idaas/idaas-go-core-sdk/cache"
 	"github.com/cloud-idaas/idaas-go-core-sdk/credential"
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	coreerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
@@ -27,7 +28,7 @@ func TestHTTPErrorMetadataIsPreserved(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/%s", status, metadata.code[:4]), func(t *testing.T) {
 				body, err := json.Marshal(map[string]string{
 					"error": metadata.code, "request_id": metadata.requestID,
-					"error_description": "access_token=private-description-token",
+					"error_description": "role unavailable, access_token=private-description-token",
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -41,7 +42,7 @@ func TestHTTPErrorMetadataIsPreserved(t *testing.T) {
 				assertErrorMetadata(t, err, metadata.code, metadata.requestID)
 				for current := err; current != nil; current = errors.Unwrap(current) {
 					var sdkError coreerrors.IDaaSError
-					if !errors.As(current, &sdkError) || strings.Contains(sdkError.ErrorMessage(), "private-description-token") {
+					if !errors.As(current, &sdkError) || !strings.Contains(sdkError.ErrorMessage(), "role unavailable") || strings.Contains(sdkError.ErrorMessage(), "private-description-token") {
 						t.Fatal("HTTP error description changed")
 					}
 				}
@@ -85,6 +86,9 @@ func TestDependencyErrorMetadataIsPreserved(t *testing.T) {
 				}
 				_, err := newClient(t, p, h).GetAPIKey(context.Background(), "key")
 				assertErrorMetadata(t, err, code, requestID)
+				if strings.Contains(fmt.Sprintf("%v %#v", err, err), code) {
+					t.Fatal("dependency metadata appeared in formatted error")
+				}
 				var oauth *coreerrors.OAuth2Error
 				if errors.As(err, &oauth) && (oauth.OAuthCode != code || oauth.RawBody != "") {
 					t.Fatal("OAuth code or raw body changed")
@@ -105,6 +109,9 @@ func TestResponseErrorsPreserveRequestID(t *testing.T) {
 		if !errors.As(err, &sdkError) || sdkError.RequestId() != requestID {
 			t.Fatalf("response error request ID changed: %v", err)
 		}
+		if strings.Contains(fmt.Sprintf("%v %#v", err, err), requestID) {
+			t.Fatal("response request ID appeared in formatted error")
+		}
 	}
 }
 
@@ -116,11 +123,38 @@ func (timeoutError) Temporary() bool { return true }
 
 func TestDependencyErrorsAreSanitized(t *testing.T) {
 	const private = "private-provider-material"
+	gateway := coreerrors.NewHttpError("GatewayUnavailable", private, 503, context.DeadlineExceeded).WithRequestId("gateway-request")
+	gateway.RawBody = private
+	var nilClientError *coreerrors.ClientError
+	isTransportError := func(e error) bool {
+		var target *coreerrors.HttpError
+		return errors.As(e, &target) && target.ErrorCode() == "TransportError"
+	}
 	tests := []struct {
 		name    string
 		failure error
 		check   func(error) bool
 	}{
+		{"typed nil error", nilClientError, isTransportError},
+		{"wrapped typed nil error", fmt.Errorf("wrapped: %w", nilClientError), isTransportError},
+		{"cache backoff", fmt.Errorf("wrapped: %w", cache.ErrRefreshInBackoff), func(e error) bool {
+			var target *coreerrors.CacheError
+			return errors.As(e, &target) && errors.Is(e, cache.ErrRefreshInBackoff)
+		}},
+		{"cache with gateway failure", coreerrors.NewCacheError("RefreshFailed", private, gateway), func(e error) bool {
+			var target *coreerrors.CacheError
+			var httpErr *coreerrors.HttpError
+			return errors.As(e, &target) && target.RequestId() == "gateway-request" && target.ErrorCode() == "RefreshFailed" &&
+				errors.As(e, &httpErr) && httpErr.StatusCode == 503 && httpErr.RawBody == "" && errors.Is(e, context.DeadlineExceeded)
+		}},
+		{"concurrent", coreerrors.NewConcurrentOperationError(private, context.Canceled).WithRequestId("lock-request"), func(e error) bool {
+			var target *coreerrors.ConcurrentOperationError
+			return errors.As(e, &target) && target.RequestId() == "lock-request" && errors.Is(e, context.Canceled)
+		}},
+		{"unexpected", coreerrors.NewUnexpectedError(private, context.Canceled), func(e error) bool {
+			var target *coreerrors.IDaaSUnexpectedError
+			return errors.As(e, &target) && errors.Is(e, context.Canceled)
+		}},
 		{"config", coreerrors.NewConfigError("ProviderConfig", private, errors.New(private)), func(e error) bool { var target *coreerrors.ConfigError; return errors.As(e, &target) }},
 		{"credential", coreerrors.NewCredentialError("ProviderCredential", private, errors.New(private)).WithRequestId("request"), func(e error) bool {
 			var target *coreerrors.CredentialError
@@ -138,6 +172,14 @@ func TestDependencyErrorsAreSanitized(t *testing.T) {
 			var target *coreerrors.ServerError
 			return errors.As(e, &target) && target.StatusCode == 503
 		}},
+		{"server with http cause", coreerrors.NewServerError("ProviderServer", private, 503, gateway).WithRequestId("server-request"), func(e error) bool {
+			var server *coreerrors.ServerError
+			var httpErr *coreerrors.HttpError
+			wrapped := fmt.Errorf("obtain credential: %w", e)
+			return errors.As(wrapped, &server) && server.ErrorCode() == "ProviderServer" && server.RequestId() == "server-request" &&
+				errors.As(wrapped, &httpErr) && httpErr.StatusCode == 503 && httpErr.ErrorCode() == "GatewayUnavailable" &&
+				httpErr.RequestId() == "gateway-request" && httpErr.RawBody == "" && errors.Is(wrapped, context.DeadlineExceeded)
+		}},
 		{"server with oauth cause", coreerrors.NewServerError("temporarily_unavailable", private, 503,
 			coreerrors.NewOAuth2Error(503, "temporarily_unavailable", private, private, errors.New(private))).WithRequestId("server-request"), func(e error) bool {
 			var server *coreerrors.ServerError
@@ -147,10 +189,11 @@ func TestDependencyErrorsAreSanitized(t *testing.T) {
 				oauth.RawBody == "" && oauth.RequestId() == "server-request" && !strings.Contains(oauth.ErrorMessage(), private)
 		}},
 		{"server with oauth deadline", coreerrors.NewServerError("temporarily_unavailable", private, 503,
-			coreerrors.NewOAuth2Error(503, "temporarily_unavailable", private, private, context.DeadlineExceeded)), func(e error) bool {
+			coreerrors.NewOAuth2Error(503, "temporarily_unavailable", private, private, context.DeadlineExceeded).WithRequestId("oauth-request")).WithRequestId("server-request"), func(e error) bool {
 			var server *coreerrors.ServerError
 			var oauth *coreerrors.OAuth2Error
-			return errors.As(e, &server) && errors.As(e, &oauth) && errors.Is(e, context.DeadlineExceeded)
+			return errors.As(e, &server) && server.RequestId() == "server-request" && errors.As(e, &oauth) &&
+				oauth.RequestId() == "oauth-request" && errors.Is(e, context.DeadlineExceeded)
 		}},
 		{"server with credential cancellation", coreerrors.NewServerError("ProviderServer", private, 503,
 			coreerrors.NewCredentialError("ProviderCredential", private, context.Canceled)), func(e error) bool {
@@ -374,7 +417,8 @@ func TestCloudSecretsInErrorDescriptionsAreRedacted(t *testing.T) {
 					t.Fatal("cloud secret leaked in public error fields")
 				}
 			}
-			if !strings.Contains(err.Error(), "upstream") || !strings.Contains(err.Error(), "***") {
+			var diagnostic coreerrors.IDaaSError
+			if !errors.As(err, &diagnostic) || !strings.Contains(diagnostic.ErrorMessage(), "upstream") || !strings.Contains(diagnostic.ErrorMessage(), "***") {
 				t.Fatal("safe diagnostic context or redaction marker lost")
 			}
 		})

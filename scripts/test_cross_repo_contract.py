@@ -139,7 +139,7 @@ class PublicNamesTests(unittest.TestCase):
                 with self.subTest(language=language, operation=operation_index):
                     data = contract()
                     data["operations"][operation_index]["bindings"][language] = "IntentionallyMissingPublicMethod"
-                    with self.assertRaisesRegex(ValueError, "expected"):
+                    with self.assertRaisesRegex(ValueError, "missing public|expected"):
                         checker.check_contract(data, language, SOURCES[language])
 
     def test_removed_method_fails(self):
@@ -147,6 +147,16 @@ class PublicNamesTests(unittest.TestCase):
             name = contract()["operations"][0]["bindings"][language]
             with self.subTest(language=language), self.assertRaisesRegex(ValueError, "missing public"):
                 checker.check_contract(contract(), language, source.replace(name, "renamed"))
+
+    def test_business_alias_and_parameter_shape(self):
+        data = contract()
+        operation = data["operations"][0]
+        operation["bindings"]["java"] = "readKey"
+        operation["signatures"] = {"java": {"parameters": ["identifier"], "required": 1}}
+        source = SOURCES["java"].replace("getApiKey(", "readKey(")
+        self.assertEqual(checker.check_contract(data, "java", source), (1, 1))
+        with self.assertRaisesRegex(ValueError, "unexpected signature"):
+            checker.check_contract(data, "java", source.replace("String identifier", "String identifier, int extra"))
 
     def test_newly_implemented_method_requires_scope_update(self):
         for language, source in SOURCES.items():

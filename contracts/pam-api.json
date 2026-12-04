@@ -284,8 +284,8 @@
       "id": "obtainAccessCredential",
       "bindings": {
         "go": "ObtainAccessCredential",
-        "java": "obtainAccessCredential",
-        "python": "obtain_access_credential",
+        "java": "obtainCloudAccountRoleAccessCredential",
+        "python": "obtain_cloud_account_role_access_credential",
         "typescript": "obtainAccessCredential"
       },
       "http": {
@@ -298,10 +298,26 @@
       ],
       "result": "cloudAccountRoleAccessCredential",
       "optional": [],
-      "optionalByLanguage": {"go": ["durationSeconds"]},
+      "optionalByLanguage": {"go": ["durationSeconds"], "java": ["durationSeconds"], "python": ["duration_seconds"], "typescript": ["durationSeconds"]},
+      "durationSeconds": {
+        "serviceRange": [900, 43200],
+        "clientValidation": {
+          "go": "900 through 43200",
+          "java": "positive Integer; pass null for the service default",
+          "python": "900 through 43200",
+          "typescript": "900 through 43200"
+        }
+      },
+      "signatures": {
+        "java": {"parameters": ["roleExternalId", "durationSeconds"], "required": 2},
+        "python": {"parameters": ["role_external_id", "duration_seconds"], "required": 1},
+        "typescript": {"parameters": ["roleExternalId", "adapterComponent", "durationSeconds"], "required": 1}
+      },
       "goVariants": ["ObtainAccessCredentialWithDuration"],
       "implementedIn": [
         "go",
+        "java",
+        "python",
         "typescript"
       ]
     }
@@ -356,7 +372,19 @@
     },
     "apiKey": {
       "explicitApiKeyContentNull": "nil result without error",
-      "missingOrInvalidBusinessField": "InvalidResponse"
+      "omittedApiKeyContentWithOAuthClient": "nil result without error when clientId and clientSecret are nonblank strings",
+      "invalidOAuthClientContent": "InvalidCredentialResponse",
+      "missingOrInvalidBusinessField": "InvalidCredentialResponse",
+      "examples": [
+        {"content": {"apiKeyContent": {"apiKey": "example"}}, "key": "example"},
+        {"content": {"apiKeyContent": null}, "key": null},
+        {"content": {"oauthClientContent": {"clientId": "example", "clientSecret": "synthetic"}}, "key": null},
+        {"content": {"oauthClientContent": {"clientId": "example"}}, "errorCode": "InvalidCredentialResponse"},
+        {"content": {"oauthClientContent": {"clientSecret": "synthetic"}}, "errorCode": "InvalidCredentialResponse"},
+        {"content": {"oauthClientContent": {"clientId": "example", "clientSecret": " "}}, "errorCode": "InvalidCredentialResponse"},
+        {"content": {}, "errorCode": "InvalidCredentialResponse"},
+        {"content": {"apiKeyContent": {}}, "errorCode": "InvalidCredentialResponse"}
+      ]
     },
     "tokenValidation": {
       "activeFalse": "false result without error",

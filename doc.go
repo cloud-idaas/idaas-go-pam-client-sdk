@@ -14,9 +14,11 @@
 // In Client responses, absent optional fields remain nil, valid zero values
 // are preserved, and unknown fields are ignored. Explicit null is invalid for
 // consumed fields except API Key content and the pagination cursor. GetAPIKey
-// returns nil, nil for null apiKeyContent. ListAuthenticationTokens returns a
-// non-nil Entities slice and an empty NextToken at the end of pagination.
-// Invalid response fields produce InvalidResponse; JSON decoding failures
+// returns nil, nil for null apiKeyContent or a complete OAuth client credential.
+// Missing or invalid credential content produces InvalidCredentialResponse.
+// ListAuthenticationTokens returns a non-nil Entities slice and an empty
+// NextToken at the end of pagination.
+// Other invalid response fields produce InvalidResponse; JSON decoding failures
 // produce DecodeFailed.
 //
 // Use errors.As to inspect Core error types, codes, and Request IDs. Cancellation

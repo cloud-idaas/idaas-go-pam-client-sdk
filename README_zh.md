@@ -62,11 +62,10 @@ go get github.com/cloud-idaas/idaas-go-pam-client-sdk
 
 ```sh
 export CLOUD_IDAAS_CONFIG_PATH="/absolute/path/to/client-config.json"
-export IDAAS_CLIENT_SECRET="your-client-secret"
 export PAM_CREDENTIAL_IDENTIFIER="your-api-key-credential-identifier"
 ```
 
-以上均为占位值；真实密钥请通过运行环境或密钥管理系统注入，不要写入配置文件或提交到仓库。
+通过运行环境或密钥管理系统注入 `IDAAS_CLIENT_SECRET`。
 
 ### 3. 创建客户端并调用
 
@@ -127,7 +126,7 @@ go mod tidy
 go run .
 ```
 
-成功时输出 `API key retrieved`。实际密钥通过 `*key` 取得，可传给需要它的业务客户端。在 `err == nil` 时，`key == nil` 表示服务端明确返回没有可用的 API Key；请求失败则返回非 nil 的 `error`。
+取得密钥后输出 `API key retrieved`。读取 `*key` 前先检查指针。若 `err` 和 `key` 均为 nil，表示服务端明确返回了空的 API Key 内容，或返回了完整的 OAuth Client 凭据。
 
 ## 常用操作
 
@@ -240,8 +239,8 @@ func checkToken(ctx context.Context, client *pam.Client, token string) error {
 
 ```go
 func obtainSTS(ctx context.Context, client *pam.Client) error {
-	// 指定 STS 有效期时，可改用 client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600)。
-	result, err := client.ObtainAccessCredential(ctx, "your-cloud-role-external-id")
+	roleID := "your-cloud-role-external-id"
+	result, err := client.ObtainAccessCredential(ctx, roleID)
 	if err != nil {
 		return err
 	}
@@ -255,7 +254,7 @@ func obtainSTS(ctx context.Context, client *pam.Client) error {
 }
 ```
 
-参数使用云账号角色的外部 ID。返回值按云厂商提供 `AlibabaCloudSTSToken`、`AWSSTSToken` 或 `TencentCloudSTSToken`，使用前检查对应对象和所需字段是否存在。
+需要指定有效期时，可将调用替换为 `client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600)`。可请求 900 至 43200 秒，实际到期时间由服务端决定。返回值按云厂商提供 `AlibabaCloudSTSToken`、`AWSSTSToken` 或 `TencentCloudSTSToken`，使用前检查对应对象和所需字段是否存在。
 
 STS 的字段及有效期约定见[响应类型说明](models.go)。PAM 不缓存 STS；需要自动刷新和云 SDK 集成时，使用[阿里云](https://github.com/cloud-idaas/idaas-go-akless-alibabacloud-adapter)、[AWS](https://github.com/cloud-idaas/idaas-go-akless-aws-adapter)或[腾讯云](https://github.com/cloud-idaas/idaas-go-akless-tencent-adapter) Adapter。
 
@@ -295,9 +294,9 @@ client, err := pam.NewBuilder().
 
 | `pam.Config` 字段 / Builder 方法 | 用途与默认行为 |
 | --- | --- |
-| `DeveloperAPIEndpoint` | Developer API 基础端点；空串从 Core 读取 |
+| `DeveloperAPIEndpoint` | Developer API 主机名或 HTTPS URL。空串从 Core 读取。显式 HTTP 会在读取凭据前被拒绝。 |
 | `IDaaSInstanceID` | 目标实例 ID；空串从 Core 读取 |
-| `CredentialProvider` | Core Provider；nil 从 Core 解析 `pam.Scope` 对应的 Provider |
+| `CredentialProvider` | 为 nil 时，首次需要 Bearer 的请求从 Core 获取 `pam.Scope` 对应的 Provider。 |
 | `HTTPConfiguration` | SDK 自建 HTTP 客户端的配置；超时单位为毫秒 |
 | `HTTPClient` | 自定义 Core `http.HttpClient`；nil 使用 SDK 自建客户端 |
 | `Logger` | Core Logger；nil 使用 Core 默认 Logger |
@@ -331,15 +330,14 @@ func reportError(err error) {
 	case errors.Is(err, pam.ErrClosed):
 		fmt.Fprintln(os.Stderr, "PAM client is closed")
 	case errors.As(err, &sdkErr):
-		fmt.Fprintf(os.Stderr, "code=%s requestID=%s: %v\n",
-			sdkErr.ErrorCode(), sdkErr.RequestId(), err)
+		fmt.Fprintln(os.Stderr, "IDaaS SDK operation failed")
 	default:
 		fmt.Fprintln(os.Stderr, err)
 	}
 }
 ```
 
-SDK 使用 Core 错误类型；排查服务端请求时保留错误码和 Request ID。
+向上返回错误时，可用 `fmt.Errorf("get PAM key: %w", err)` 保留错误链。在受控诊断中，用 `errors.As(err, &sdkErr)` 读取 `ErrorCode()`、`ErrorMessage()` 和 `RequestId()`；需要 HTTP 状态时，匹配对应的 Core 具体类型。常规日志应避免写入服务端字段。
 
 SDK 不自动重试业务操作。特别是 JWT 生成不保证幂等，超时、取消或响应解析失败时，先核对服务端结果，再决定是否重试。日志中不要输出密钥、Token 或原始凭据响应。安全配置与传输说明见[安全策略](SECURITY.md)。
 

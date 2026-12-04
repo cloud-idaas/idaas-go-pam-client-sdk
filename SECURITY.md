@@ -24,7 +24,7 @@ before accepting sensitive reports.
   source compatibility floor, not a recommended production runtime.
 - Grant applications only the permissions required for their PAM operations.
 - Do not log API Keys, JWTs, short tokens, STS secrets or raw response models.
-  Request IDs can be used to correlate service errors.
+  Inspect service-provided request IDs only in controlled diagnostics.
 - Validate cloud credential completeness and effective expiration before use.
 - Injected HTTP and credential implementations must preserve context, resource
   ownership and transport security contracts.

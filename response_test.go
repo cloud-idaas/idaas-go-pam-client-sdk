@@ -20,8 +20,9 @@ func TestMalformedResponses(t *testing.T) {
 		call   func(*pam.Client) error
 		bodies []string
 	}{
-		{"api key", func(c *pam.Client) error { _, e := c.GetAPIKey(ctx, "key"); return e }, []string{
-			``, `not-json`, `null`, `[]`, `{}`, `{"credentialContent":null}`, `{"credentialContent":[]}`, `{"credentialContent":{}}`,
+		{"api key envelope", func(c *pam.Client) error { _, e := c.GetAPIKey(ctx, "key"); return e }, []string{``, `not-json`, `null`, `[]`}},
+		{"api key fields", func(c *pam.Client) error { _, e := c.GetAPIKey(ctx, "key"); return e }, []string{
+			`{}`, `{"credentialContent":null}`, `{"credentialContent":[]}`, `{"credentialContent":{}}`,
 			`{"credentialContent":{"apiKeyContent":7}}`, `{"credentialContent":{"apiKeyContent":{}}}`, `{"credentialContent":{"apiKeyContent":{"apiKey":null}}}`,
 			`{"credentialContent":{"apiKeyContent":{"apiKey":" "}}}`, `{"credentialContent":{"apiKeyContent":{"apiKey":7}}}`,
 		}},
@@ -68,7 +69,11 @@ func TestMalformedResponses(t *testing.T) {
 					if !errors.As(err, &sdkError) || sdkError.RequestId() != "test-request" {
 						t.Fatalf("expected classified response error with request ID, got %v", err)
 					}
-					if sdkError.ErrorCode() != "InvalidResponse" && sdkError.ErrorCode() != "DecodeFailed" {
+					if test.name == "api key fields" {
+						if sdkError.ErrorCode() != "InvalidCredentialResponse" {
+							t.Fatal("wrong API key response classification")
+						}
+					} else if sdkError.ErrorCode() != "InvalidResponse" && sdkError.ErrorCode() != "DecodeFailed" {
 						t.Fatal("wrong response classification")
 					}
 				})

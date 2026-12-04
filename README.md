@@ -62,11 +62,10 @@ Save the following as `client-config.json` outside your checkout and replace the
 
 ```sh
 export CLOUD_IDAAS_CONFIG_PATH="/absolute/path/to/client-config.json"
-export IDAAS_CLIENT_SECRET="your-client-secret"
 export PAM_CREDENTIAL_IDENTIFIER="your-api-key-credential-identifier"
 ```
 
-These are placeholders. Inject real secrets through your runtime or secret manager; do not put them in configuration files or source control.
+Supply `IDAAS_CLIENT_SECRET` through your runtime or secret manager.
 
 ### 3. Create a client and make a request
 
@@ -127,7 +126,7 @@ go mod tidy
 go run .
 ```
 
-A successful request prints `API key retrieved`. Access the actual key through `*key` and pass it to the service that needs it. When `err == nil`, `key == nil` means the service explicitly returned no available API Key; a failed request returns a non-nil `error`.
+A successful lookup with a key prints `API key retrieved`. Check `key` before dereferencing it. A nil key with no error means the service returned null API key content or a complete OAuth client credential.
 
 ## Common operations
 
@@ -240,8 +239,8 @@ Single-token operations take the **token value, not its Token ID**. Their last a
 
 ```go
 func obtainSTS(ctx context.Context, client *pam.Client) error {
-	// To request a specific STS lifetime, use client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600).
-	result, err := client.ObtainAccessCredential(ctx, "your-cloud-role-external-id")
+	roleID := "your-cloud-role-external-id"
+	result, err := client.ObtainAccessCredential(ctx, roleID)
 	if err != nil {
 		return err
 	}
@@ -255,7 +254,7 @@ func obtainSTS(ctx context.Context, client *pam.Client) error {
 }
 ```
 
-Pass the cloud account role's external ID. The response provides `AlibabaCloudSTSToken`, `AWSSTSToken` or `TencentCloudSTSToken` for the corresponding cloud. Check that the object and all required fields are present before use.
+To request a lifetime of 900 to 43200 seconds, replace the call with `client.ObtainAccessCredentialWithDuration(ctx, roleID, 3600)`. The service determines the actual expiration. The response provides `AlibabaCloudSTSToken`, `AWSSTSToken` or `TencentCloudSTSToken` for the corresponding cloud. Check that the object and all required fields are present before use.
 
 See the [response types](models.go) for STS fields and expiration conventions. PAM does not cache STS; use the [Alibaba Cloud](https://github.com/cloud-idaas/idaas-go-akless-alibabacloud-adapter), [AWS](https://github.com/cloud-idaas/idaas-go-akless-aws-adapter) or [Tencent Cloud](https://github.com/cloud-idaas/idaas-go-akless-tencent-adapter) adapter for automatic refresh and cloud SDK integration.
 
@@ -295,9 +294,9 @@ client, err := pam.NewBuilder().
 
 | `pam.Config` field / Builder method | Purpose and default |
 | --- | --- |
-| `DeveloperAPIEndpoint` | Developer API base endpoint; empty reads from Core |
+| `DeveloperAPIEndpoint` | Developer API hostname or HTTPS URL. Empty reads from Core. Explicit HTTP is rejected before credential lookup. |
 | `IDaaSInstanceID` | Target instance ID; empty reads from Core |
-| `CredentialProvider` | Core provider; nil resolves a Core provider for `pam.Scope` |
+| `CredentialProvider` | Nil resolves the Core provider for `pam.Scope` on the first authenticated request. |
 | `HTTPConfiguration` | Options for the SDK-created HTTP client; timeouts use milliseconds |
 | `HTTPClient` | Custom Core `http.HttpClient`; nil creates an SDK-owned client |
 | `Logger` | Core logger; nil uses Core's default logger |
@@ -331,15 +330,14 @@ func reportError(err error) {
 	case errors.Is(err, pam.ErrClosed):
 		fmt.Fprintln(os.Stderr, "PAM client is closed")
 	case errors.As(err, &sdkErr):
-		fmt.Fprintf(os.Stderr, "code=%s requestID=%s: %v\n",
-			sdkErr.ErrorCode(), sdkErr.RequestId(), err)
+		fmt.Fprintln(os.Stderr, "IDaaS SDK operation failed")
 	default:
 		fmt.Fprintln(os.Stderr, err)
 	}
 }
 ```
 
-The SDK uses Core error types. Retain error codes and Request IDs when investigating service requests.
+When propagating an error, use `fmt.Errorf("get PAM key: %w", err)` to preserve its chain. In controlled diagnostics, `errors.As(err, &sdkErr)` gives access to `ErrorCode()`, `ErrorMessage()` and `RequestId()`. Match a concrete Core type for protocol details such as HTTP status. Keep service-provided fields out of routine logs.
 
 The SDK does not automatically retry business operations. JWT generation is not guaranteed to be idempotent: after a timeout, cancellation or response parsing failure, check the service result before deciding whether to retry. Do not log keys, tokens or raw credential responses. See the [security policy](SECURITY.md) for secure configuration and transport guidance.
 

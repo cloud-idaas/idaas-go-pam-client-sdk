@@ -26,7 +26,7 @@ type Config struct {
 	// IDaaSInstanceID selects the target instance. Empty uses the Core snapshot.
 	IDaaSInstanceID string
 	// CredentialProvider supplies AccessTokens for authenticated operations.
-	// Nil resolves a Core provider for Scope. The caller owns an injected provider.
+	// Nil resolves the Core provider on the first authenticated request.
 	CredentialProvider coreprovider.IDaaSCredentialProvider
 	// HTTPClient executes requests through the Core HTTP contract.
 	// Nil creates a PAM-owned client with same-origin redirects only.
@@ -63,6 +63,10 @@ func NewClient(cfg Config) (*Client, error) {
 	if err := validateExplicitConfig(cfg); err != nil {
 		return nil, err
 	}
+	var getCredential credentialGetter
+	if cfg.CredentialProvider != nil {
+		getCredential = cfg.CredentialProvider.GetCredentialWithContext
+	}
 	if cfg.DeveloperAPIEndpoint == "" || cfg.IDaaSInstanceID == "" || cfg.CredentialProvider == nil {
 		f := factory.GetInstance() //nolint:staticcheck // Core exposes complete configuration snapshots only through the instance API.
 		if !f.IsInitialized() {
@@ -81,12 +85,18 @@ func NewClient(cfg Config) (*Client, error) {
 		if cfg.HTTPConfiguration == nil {
 			cfg.HTTPConfiguration = snapshot.HttpConfiguration
 		}
-		if cfg.CredentialProvider == nil {
-			p, err := f.GetIDaaSCredentialProviderByScope(Scope)
-			if err != nil {
-				return nil, dependencyError(err)
-			}
-			cfg.CredentialProvider = p
+		if getCredential == nil {
+			p := &scopeProvider{resolve: func() (coreprovider.IDaaSCredentialProvider, error) {
+				if !reflect.DeepEqual(snapshot, f.GetConfig()) {
+					return nil, configError("Core configuration changed; recreate the PAM client")
+				}
+				provider, err := f.GetIDaaSCredentialProviderByScope(Scope)
+				if err == nil && !reflect.DeepEqual(snapshot, f.GetConfig()) {
+					return nil, configError("Core configuration changed; recreate the PAM client")
+				}
+				return provider, err
+			}}
+			getCredential = p.getCredential
 		}
 	}
 	endpoint, err := normalizeEndpoint(cfg.DeveloperAPIEndpoint)
@@ -95,9 +105,6 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	if err := required(cfg.IDaaSInstanceID, "IDaaSInstanceID"); err != nil {
 		return nil, err
-	}
-	if isNil(cfg.CredentialProvider) {
-		return nil, configError("CredentialProvider must be configured")
 	}
 	httpConfig := coreconfig.DefaultHttpConfiguration()
 	if cfg.HTTPConfiguration != nil {
@@ -119,13 +126,13 @@ func NewClient(cfg Config) (*Client, error) {
 		cfg.Logger = corelogger.Default()
 	}
 	return &Client{
-		baseURL:     endpoint + "/v2/" + escapeSegment(cfg.IDaaSInstanceID),
-		provider:    cfg.CredentialProvider,
-		http:        cfg.HTTPClient,
-		logger:      cfg.Logger,
-		ownedHTTP:   ownedHTTP,
-		httpTimeout: time.Duration(httpConfig.ReadTimeout) * time.Millisecond,
-		userAgent:   userAgent,
+		baseURL:       endpoint + "/v2/" + escapeSegment(cfg.IDaaSInstanceID),
+		getCredential: getCredential,
+		http:          cfg.HTTPClient,
+		logger:        cfg.Logger,
+		ownedHTTP:     ownedHTTP,
+		httpTimeout:   time.Duration(httpConfig.ReadTimeout) * time.Millisecond,
+		userAgent:     userAgent,
 	}, nil
 }
 
@@ -157,15 +164,15 @@ func validateHTTPConfig(cfg *coreconfig.HttpConfiguration) error {
 
 func normalizeEndpoint(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) != raw {
-		return "", configError("DeveloperAPIEndpoint must be a valid HTTP(S) endpoint")
+		return "", configError("DeveloperAPIEndpoint must be a valid HTTPS endpoint")
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		(u.Scheme != "https" && u.Scheme != "http") {
-		return "", configError("DeveloperAPIEndpoint must be an HTTP(S) endpoint without user info, query, or fragment")
+		u.Scheme != "https" {
+		return "", configError("DeveloperAPIEndpoint must be an HTTPS endpoint without user info, query, or fragment")
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }

@@ -58,20 +58,38 @@ func parseAPIKey(encoded []byte) (*string, error) {
 	}
 	content, err := readField[wireObject](root, "credentialContent", true)
 	if err != nil {
-		return nil, err
+		return nil, invalidAPIKeyResponse()
 	}
 	raw, exists := (*content)["apiKeyContent"]
 	if !exists {
-		return nil, responseError("apiKeyContent")
+		oauth, err := readField[wireObject](*content, "oauthClientContent", true)
+		if err == nil {
+			_, err = requiredResponseString(*oauth, "clientId")
+		}
+		if err == nil {
+			_, err = requiredResponseString(*oauth, "clientSecret")
+		}
+		if err != nil {
+			return nil, invalidAPIKeyResponse()
+		}
+		return nil, nil
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
 	keyContent, err := decodeObject(raw)
 	if err != nil {
-		return nil, err
+		return nil, invalidAPIKeyResponse()
 	}
-	return requiredResponseString(keyContent, "apiKey")
+	key, err := requiredResponseString(keyContent, "apiKey")
+	if err != nil {
+		return nil, invalidAPIKeyResponse()
+	}
+	return key, nil
+}
+
+func invalidAPIKeyResponse() error {
+	return coreerrors.NewCredentialError("InvalidCredentialResponse", "Invalid PAM credential content", nil)
 }
 
 func parseJWT(encoded []byte) (*JWTContent, error) {
@@ -287,9 +305,9 @@ func cloudToken[T any](object wireObject, name string, fields []string) (*T, err
 func withResponseID(err error, response *domain.HttpResponse) error {
 	switch typed := err.(type) {
 	case *coreerrors.CredentialError:
-		return typed.WithRequestId(response.RequestId())
+		return &diagnosticError{display: typed.Error(), cause: typed.WithRequestId(response.RequestId())}
 	case *coreerrors.EncodingError:
-		return typed.WithRequestId(response.RequestId())
+		return &diagnosticError{display: typed.Error(), cause: typed.WithRequestId(response.RequestId())}
 	}
 	return err
 }

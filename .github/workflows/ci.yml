@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, feature/go_pam_client_dev_ql]
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
@@ -97,12 +97,15 @@ jobs:
       - name: Independent consumer
         run: |
           sdk_root="$PWD"
+          core_version="$(go list -m -f '{{.Version}}' github.com/cloud-idaas/idaas-go-core-sdk)"
           consumer_dir="$(mktemp -d)"
           cd "$consumer_dir"
           go mod init example.com/pam-consumer
           go mod edit -replace "github.com/cloud-idaas/idaas-go-pam-client-sdk=$sdk_root"
+          go mod edit -require github.com/cloud-idaas/idaas-go-pam-client-sdk@v0.0.0
           cp "$sdk_root/testdata/consumer/consumer_test.go" ./consumer_test.go
           go mod tidy
+          test "$(go list -m -f '{{.Version}}' github.com/cloud-idaas/idaas-go-core-sdk)" = "$core_version"
           go test ./...
 
   default-transport-security:

@@ -45,7 +45,7 @@ func TestPAMUserAgentOnDefaultAndInjectedHTTP(t *testing.T) {
 						t.Error("application metadata or credential isolation changed")
 					}
 				}
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if len(r.Header.Values("User-Agent")) != 1 {
 						t.Error("request must carry one User-Agent header")
 					}
@@ -54,6 +54,7 @@ func TestPAMUserAgentOnDefaultAndInjectedHTTP(t *testing.T) {
 				}))
 				defer server.Close()
 				p := &fakeProvider{}
+				options.UnsafeIgnoreSSLCert = true
 				cfg := pam.Config{DeveloperAPIEndpoint: server.URL, IDaaSInstanceID: "ua-instance", CredentialProvider: p, HTTPConfiguration: options}
 				if transport != "default" {
 					h := &fakeHTTP{handle: func(_ context.Context, r *domain.HttpRequest) (*domain.HttpResponse, error) {
