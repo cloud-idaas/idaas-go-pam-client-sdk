@@ -12,11 +12,11 @@
 
 - Reject plaintext Developer API endpoints before credential lookup, and accept OAuth client responses with the API key field omitted.
 - Include PAM's repository name and own module version in User-Agent on default and injected HTTP paths; honor hostname, application and deployment metadata, validating explicit values before credentials or HTTP.
-- Reuse Core beta.2 transport protections instead of maintaining a separate HTTP implementation. Preserve PAM's whole-request deadline and timeout classification, credential isolation, response limits, TLS verification and redirect security regressions.
+- Reuse Core transport protections instead of maintaining a separate HTTP implementation. Preserve PAM's whole-request deadline and timeout classification, credential isolation, response limits, TLS verification and redirect security regressions.
 
 ### Dependency upgrade
 
-- Upgrade the Core SDK dependency to `v0.1.0-beta.2`. Publish Core first, then run `go mod tidy` and `go mod verify` against the published version before releasing this module. Local workspace tests do not validate published module checksums.
+- Upgrade the Core SDK dependency to `v0.1.0-beta.4`.
 
 ### Added
 
