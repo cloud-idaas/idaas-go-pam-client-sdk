@@ -72,10 +72,40 @@ func dependencyError(err error) (result error) {
 			result = &diagnosticError{cause: coreerrors.NewHttpError("TransportError", "Invalid dependency error", 0, nil), display: "PAM dependency failed"}
 		}
 	}()
-	return &diagnosticError{cause: classifyDependencyError(err), display: "PAM dependency failed"}
+	budget := 64
+	if !dependencyChainWithinBudget(err, &budget) {
+		return nil
+	}
+	return &diagnosticError{cause: classifyDependencyError(err, 8), display: "PAM dependency failed"}
 }
 
-func classifyDependencyError(err error) error {
+// Bound traversal before using errors.Is and errors.As on injected errors.
+func dependencyChainWithinBudget(err error, budget *int) bool {
+	if isNil(err) {
+		return true
+	}
+	if *budget == 0 {
+		return false
+	}
+	*budget = *budget - 1
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		if len(causes) > *budget {
+			return false
+		}
+		for _, cause := range causes {
+			if !dependencyChainWithinBudget(cause, budget) {
+				return false
+			}
+		}
+	case interface{ Unwrap() error }:
+		return dependencyChainWithinBudget(wrapped.Unwrap(), budget)
+	}
+	return true
+}
+
+func classifyDependencyError(err error, depth int) error {
 	const message = "PAM dependency failed"
 	var cause error
 	switch {
@@ -101,9 +131,23 @@ func classifyDependencyError(err error) error {
 				cache.ErrRefreshInvalidated, cache.ErrNilRefreshResult, cache.ErrInvalidStaleValueBehavior:
 				return typed
 			}
-			return coreerrors.NewCacheError(code, message, sanitizedDependencyCause(typed.Cause, cause))
+			if typed.Is(cache.ErrRefreshInBackoff) {
+				return coreerrors.NewCacheError(
+					cache.ErrRefreshInBackoff.Code,
+					cache.ErrRefreshInBackoff.Message,
+					sanitizedDependencyCause(typed.Cause, cause, depth),
+				)
+			}
+			if errors.Is(typed, cache.ErrStaleCredentialReturned) {
+				return coreerrors.NewCacheError(
+					cache.ErrStaleCredentialReturned.Code,
+					cache.ErrStaleCredentialReturned.Message,
+					sanitizedDependencyCause(typed.Cause, cause, depth),
+				)
+			}
+			return coreerrors.NewCacheError(code, message, sanitizedDependencyCause(typed.Cause, cause, depth))
 		case *coreerrors.IDaaSUnexpectedError:
-			return coreerrors.NewUnexpectedError(message, sanitizedDependencyCause(typed.Cause, cause))
+			return coreerrors.NewUnexpectedError(message, sanitizedDependencyCause(typed.Cause, cause, depth))
 		case *coreerrors.ConcurrentOperationError:
 			result := coreerrors.NewConcurrentOperationError(message, cause).WithRequestId(requestID)
 			result.Code = code
@@ -112,7 +156,7 @@ func classifyDependencyError(err error) error {
 			result := coreerrors.NewConfigError(code, message, cause)
 			return result.WithRequestId(requestID)
 		case *coreerrors.CredentialError:
-			return coreerrors.NewCredentialError(code, message, cause).WithRequestId(requestID)
+			return coreerrors.NewCredentialError(code, message, sanitizedDependencyCause(typed.Cause, cause, depth)).WithRequestId(requestID)
 		case *coreerrors.EncodingError:
 			return coreerrors.NewEncodingError(code, message, cause).WithRequestId(requestID)
 		case *coreerrors.ServerError:
@@ -145,11 +189,14 @@ func classifyDependencyError(err error) error {
 	return coreerrors.NewHttpError("TransportError", message, 0, cause).WithRequestId(coreerrors.RequestIdOf(err))
 }
 
-// Cache and unexpected errors inherit their request ID from the underlying failure.
-func sanitizedDependencyCause(err, fallback error) error {
+// Rebuild only the bounded diagnostic chain, without retaining upstream error objects.
+func sanitizedDependencyCause(err, fallback error, depth int) error {
+	if depth == 0 {
+		return fallback
+	}
 	var sdkError coreerrors.IDaaSError
 	if errors.As(err, &sdkError) || coreerrors.RequestIdOf(err) != "" {
-		return dependencyError(err)
+		return &diagnosticError{cause: classifyDependencyError(err, depth-1), display: "PAM dependency failed"}
 	}
 	return fallback
 }

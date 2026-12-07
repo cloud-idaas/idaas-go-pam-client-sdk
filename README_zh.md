@@ -4,7 +4,7 @@
 
 通过 IDaaS PAM 获取 API Key、生成和获取 JWT、管理认证令牌，以及获取阿里云、AWS 和腾讯云的临时访问凭证（STS）。
 
-PAM SDK 负责调用 Developer API；[Core SDK](https://github.com/cloud-idaas/idaas-go-core-sdk)负责应用认证及 AccessToken 的缓存和刷新。需要将 STS 自动接入云 SDK 时，使用对应的云 Adapter。
+PAM SDK 负责调用 Developer API；[Core SDK](https://github.com/cloud-idaas/idaas-go-core-sdk)负责身份认证及 Access Token 的缓存和刷新。需要将 STS 自动接入云 SDK 时，使用对应的云 Adapter，例如[腾讯云适配器](https://github.com/cloud-idaas/idaas-go-akless-tencent-adapter)。
 
 [快速开始](#快速开始获取-api-key) · [常用操作](#常用操作) · [客户端配置](#自定义客户端) · [错误处理](#错误处理)
 
@@ -297,13 +297,17 @@ client, err := pam.NewBuilder().
 | `DeveloperAPIEndpoint` | Developer API 主机名或 HTTPS URL。空串从 Core 读取。显式 HTTP 会在读取凭据前被拒绝。 |
 | `IDaaSInstanceID` | 目标实例 ID；空串从 Core 读取 |
 | `CredentialProvider` | 为 nil 时，首次需要 Bearer 的请求从 Core 获取 `pam.Scope` 对应的 Provider。 |
-| `HTTPConfiguration` | SDK 自建 HTTP 客户端的配置；超时单位为毫秒 |
+| `HTTPConfiguration` | SDK 自建 HTTP 客户端的超时、TLS 和 User-Agent 配置，超时单位为毫秒 |
 | `HTTPClient` | 自定义 Core `http.HttpClient`；nil 使用 SDK 自建客户端 |
 | `Logger` | Core Logger；nil 使用 Core 默认 Logger |
 
-显式提供端点、实例 ID 和 Provider 时，无需初始化 Core 工厂；缺少任一项时需先初始化 Core，以补齐配置。
+显式提供端点、实例 ID 和 Provider 时，无需初始化 Core 工厂；缺少任一项时需先初始化 Core，以补齐配置（包括通过 `factory.GetProxyConfig()` 继承冻结的代理路由快照）。
+
+通过 `NewClientWithProxy(config, proxy)` 或 `NewBuilder().ProxyConfiguration(proxy)` 传入独立的 `coreconfig.ProxyConfiguration`，配置 `UseHttpsProxy` 和 `HttpsProxy`。Core 补齐必需配置时，nil 代理配置继承 Core 路由，单独覆盖 HTTP 超时也保留代理继承。自定义 Core 传输未提供代理快照时，PAM 默认直连。完全显式的客户端在构造时解析 `IDAAS_USE_HTTPS_PROXY` 和 `HTTPS_PROXY`。路由在客户端生命周期内保持固定。注入的 HTTP 客户端管理自身路由。
 
 `HTTPConfiguration` 的传输选项作用于 SDK 自建客户端。PAM 复用 Core HTTP 传输，同时保留默认 10 秒的整个 HTTP 请求预算、5 秒连接超时及 Core 阶段期限；可通过 context 提前取消或限时。注入的 HTTP 客户端和 Provider 保留各自的传输配置，配置继承与覆盖规则见 [Config 说明](config.go)。
+
+Core 补齐必需配置且 `HTTPConfiguration` 为 nil 时，PAM 继承其超时、TLS 证书校验设置和 User-Agent 元数据。显式传入的 `HTTPConfiguration` 整体替换这些 HTTP 设置，不与 Core 合并。生产环境保持 `UnsafeIgnoreSSLCert=false`；注入的 HTTP 客户端自行管理证书校验。
 
 PAM 请求的单个 User-Agent 包含 `idaas-go-core-sdk/<Core 版本>` 和 `idaas-go-pam-client-sdk/<PAM 版本>`，两个组件独立读取自身实际模块版本；源码构建未注入版本时降级为 `0.0.0-dev`。hostname、应用和部署信息使用最终生效的 Core HTTP 配置，显式关闭 hostname 同样生效。PAM 在客户端构造时生成一次请求头，传给默认及自定义 HTTP 客户端；Core 取票请求仅包含其适用组件。自定义传输须发送所交付的请求头，或遵循其公开的显式覆盖约定。
 

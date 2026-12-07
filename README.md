@@ -4,7 +4,7 @@ English | [简体中文](README_zh.md)
 
 Retrieve API Keys, generate and obtain JWTs, manage authentication tokens, and obtain temporary cloud credentials (STS) for Alibaba Cloud, AWS and Tencent Cloud through IDaaS PAM.
 
-The PAM SDK calls the Developer API. The [Core SDK](https://github.com/cloud-idaas/idaas-go-core-sdk) handles application authentication and AccessToken caching and refresh. Use a cloud adapter to integrate STS refresh with a cloud SDK.
+The PAM SDK calls the Developer API. The [Core SDK](https://github.com/cloud-idaas/idaas-go-core-sdk) handles identity authentication and Access Token caching and refresh. Use a cloud adapter, such as the [Tencent adapter](https://github.com/cloud-idaas/idaas-go-akless-tencent-adapter), to integrate STS refresh with a cloud SDK.
 
 [Quick start](#quick-start-retrieve-an-api-key) · [Common operations](#common-operations) · [Client configuration](#customize-a-client) · [Error handling](#error-handling)
 
@@ -297,13 +297,17 @@ client, err := pam.NewBuilder().
 | `DeveloperAPIEndpoint` | Developer API hostname or HTTPS URL. Empty reads from Core. Explicit HTTP is rejected before credential lookup. |
 | `IDaaSInstanceID` | Target instance ID; empty reads from Core |
 | `CredentialProvider` | Nil resolves the Core provider for `pam.Scope` on the first authenticated request. |
-| `HTTPConfiguration` | Options for the SDK-created HTTP client; timeouts use milliseconds |
+| `HTTPConfiguration` | Timeout, TLS and User-Agent settings for the SDK-created HTTP client; timeouts use milliseconds |
 | `HTTPClient` | Custom Core `http.HttpClient`; nil creates an SDK-owned client |
 | `Logger` | Core logger; nil uses Core's default logger |
 
-Supplying the endpoint, instance ID and provider lets you construct a client without initializing the Core factory. If any is missing, initialize Core first to supply the missing configuration.
+Supplying the endpoint, instance ID and provider lets you construct a client without initializing the Core factory. If any is missing, initialize Core first to supply the missing configuration (including frozen proxy routing from `factory.GetProxyConfig()`).
+
+Use `NewClientWithProxy(config, proxy)` or `NewBuilder().ProxyConfiguration(proxy)` for independent `coreconfig.ProxyConfiguration` settings (`UseHttpsProxy` and `HttpsProxy`). Nil inherits Core routing when Core supplies required settings, including when only HTTP timeouts are overridden. A custom Core transport without a proxy snapshot defaults PAM to direct routing. Fully explicit clients resolve `IDAAS_USE_HTTPS_PROXY` and `HTTPS_PROXY` at construction. Routing stays frozen for the client lifetime. Injected HTTP clients own their routing.
 
 Transport settings in `HTTPConfiguration` apply to SDK-created HTTP clients. PAM reuses the Core SDK transport and preserves its own default whole-request timeout of 10 seconds, in addition to the 5-second connection timeout and Core phase limits. Use a context to cancel or impose an earlier deadline. Injected HTTP clients and providers retain their own transport settings. See [Config](config.go) for inheritance and override rules.
+
+When Core supplies required settings and `HTTPConfiguration` is nil, PAM inherits its timeouts, TLS verification setting and User-Agent metadata. An explicit `HTTPConfiguration` replaces these HTTP settings rather than merging them. Keep `UnsafeIgnoreSSLCert` false in production; injected HTTP clients control their own TLS verification.
 
 PAM requests carry one User-Agent containing `idaas-go-core-sdk/<Core version>` and `idaas-go-pam-client-sdk/<PAM version>`. Each component uses its own installed module version; source builds fall back to `0.0.0-dev` unless stamped. Hostname, application and deployment metadata use the effective Core HTTP configuration, including explicit hostname disabling. PAM constructs the header once per client and passes it to both default and injected HTTP clients. Core token requests keep their own applicable components. Custom transports must honor the supplied header or their documented explicit override policy.
 

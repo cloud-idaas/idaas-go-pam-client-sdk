@@ -12,6 +12,7 @@ import (
 // retain their original references and may be shared by the resulting clients.
 type Builder struct {
 	config Config
+	proxy  *coreconfig.ProxyConfiguration
 }
 
 // NewBuilder returns an empty builder whose missing values use the Core factory.
@@ -51,6 +52,13 @@ func (b *Builder) HTTPConfiguration(value *coreconfig.HttpConfiguration) *Builde
 	return b
 }
 
+// ProxyConfiguration sets independent HTTPS routing for the SDK-owned client.
+// Build copies these settings. Nil uses the default inheritance rules.
+func (b *Builder) ProxyConfiguration(value *coreconfig.ProxyConfiguration) *Builder {
+	b.proxy = value
+	return b
+}
+
 // Logger sets the host application's logger.
 func (b *Builder) Logger(value corelogger.Logger) *Builder {
 	b.config.Logger = value
@@ -59,4 +67,4 @@ func (b *Builder) Logger(value corelogger.Logger) *Builder {
 
 // Build resolves and validates the accumulated configuration through NewClient.
 // Missing required settings need an initialized Core factory.
-func (b *Builder) Build() (*Client, error) { return NewClient(b.config) }
+func (b *Builder) Build() (*Client, error) { return NewClientWithProxy(b.config, b.proxy) }

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	coreconfig "github.com/cloud-idaas/idaas-go-core-sdk/config"
 	pam "github.com/cloud-idaas/idaas-go-pam-client-sdk"
 )
 
@@ -122,6 +123,8 @@ func TestConstructionContractSurface(t *testing.T) {
 		Clients       map[string]struct {
 			Type           string `json:"type"`
 			Explicit       string `json:"explicit"`
+			ProxyExplicit  string `json:"proxyExplicit"`
+			ProxyBuilder   string `json:"proxyBuilder"`
 			Default        string `json:"default"`
 			BuilderType    string `json:"builderType"`
 			BuilderFactory string `json:"builderFactory"`
@@ -147,15 +150,17 @@ func TestConstructionContractSurface(t *testing.T) {
 		t.Fatal("invalid construction contract identity")
 	}
 	constructors := map[string]interface{}{
-		"NewClient":        pam.NewClient,
-		"NewDefaultClient": pam.NewDefaultClient,
-		"NewBuilder":       pam.NewBuilder,
+		"NewClient":          pam.NewClient,
+		"NewClientWithProxy": pam.NewClientWithProxy,
+		"NewDefaultClient":   pam.NewDefaultClient,
+		"NewBuilder":         pam.NewBuilder,
 	}
 	for _, signature := range []struct {
 		name string
 		want reflect.Type
 	}{
 		{goClient.Explicit, reflect.TypeOf((*func(pam.Config) (*pam.Client, error))(nil)).Elem()},
+		{goClient.ProxyExplicit, reflect.TypeOf((*func(pam.Config, *coreconfig.ProxyConfiguration) (*pam.Client, error))(nil)).Elem()},
 		{goClient.Default, reflect.TypeOf((*func() (*pam.Client, error))(nil)).Elem()},
 		{goClient.BuilderFactory, reflect.TypeOf((*func() *pam.Builder)(nil)).Elem()},
 	} {
@@ -181,7 +186,11 @@ func TestConstructionContractSurface(t *testing.T) {
 			t.Fatalf("unexpected Builder signature for %s", name)
 		}
 	}
-	if len(seen) != configType.NumField() || builderType.NumMethod() != len(seen)+1 {
+	proxyMethod, found := builderType.MethodByName(goClient.ProxyBuilder)
+	if !found || proxyMethod.Type.NumIn() != 2 || proxyMethod.Type.In(1) != reflect.TypeOf((*coreconfig.ProxyConfiguration)(nil)) || proxyMethod.Type.NumOut() != 1 || proxyMethod.Type.Out(0) != builderType {
+		t.Fatal("unexpected proxy Builder signature")
+	}
+	if len(seen) != configType.NumField() || builderType.NumMethod() != len(seen)+2 {
 		t.Fatal("Config fields, Builder methods and construction mappings differ")
 	}
 }

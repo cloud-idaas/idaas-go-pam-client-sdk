@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloud-idaas/idaas-go-core-sdk/cache"
+	"github.com/cloud-idaas/idaas-go-core-sdk/constants"
 	"github.com/cloud-idaas/idaas-go-core-sdk/credential"
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	coreerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
@@ -147,6 +148,12 @@ func TestDependencyErrorsAreSanitized(t *testing.T) {
 			return errors.As(e, &target) && target.RequestId() == "gateway-request" && target.ErrorCode() == "RefreshFailed" &&
 				errors.As(e, &httpErr) && httpErr.StatusCode == 503 && httpErr.RawBody == "" && errors.Is(e, context.DeadlineExceeded)
 		}},
+		{"stale credential with gateway cause", coreerrors.NewCacheError(cache.ErrStaleCredentialReturned.Code, cache.ErrStaleCredentialReturned.Message, gateway), func(e error) bool {
+			var target *coreerrors.CacheError
+			var httpErr *coreerrors.HttpError
+			return errors.As(e, &target) && errors.Is(e, cache.ErrStaleCredentialReturned) && target.RequestId() == "gateway-request" &&
+				errors.As(e, &httpErr) && httpErr.StatusCode == 503 && httpErr.RawBody == "" && errors.Is(e, context.DeadlineExceeded)
+		}},
 		{"concurrent", coreerrors.NewConcurrentOperationError(private, context.Canceled).WithRequestId("lock-request"), func(e error) bool {
 			var target *coreerrors.ConcurrentOperationError
 			return errors.As(e, &target) && target.RequestId() == "lock-request" && errors.Is(e, context.Canceled)
@@ -251,6 +258,68 @@ func TestDependencyErrorsAreSanitized(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCredentialErrorKeepsNestedReadTimeout(t *testing.T) {
+	const private = "private-nested-provider-material"
+	cause := coreerrors.NewHttpError(constants.ReadTimeOut, private, 0, context.DeadlineExceeded).WithRequestId("req-fixture")
+	wrapped := coreerrors.NewCredentialError("CredentialFailure", private, cause)
+	p := &fakeProvider{get: func(context.Context) (credential.IDaaSCredential, error) {
+		return nil, fmt.Errorf("%s: %w", private, wrapped)
+	}}
+	h := &fakeHTTP{}
+	_, err := newClient(t, p, h).GetAPIKey(context.Background(), "key")
+	if h.calls != 0 || !coreerrors.HasCode(err, "CredentialFailure") || !coreerrors.HasCode(err, constants.ReadTimeOut) ||
+		!errors.Is(err, context.DeadlineExceeded) || coreerrors.RequestIdOf(err) != "req-fixture" {
+		t.Fatalf("credential failure lost its nested diagnostics: %v", err)
+	}
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		if strings.Contains(fmt.Sprintf("%v %+v %#v", current, current, current), private) {
+			t.Fatal("nested dependency error leaked")
+		}
+	}
+}
+
+func TestWrappedBackoffKeepsSentinelAndReadTimeout(t *testing.T) {
+	const private = "private-nested-provider-material"
+	const requestID = "req-fixture"
+	cause := coreerrors.NewHttpError(constants.ReadTimeOut, private, 0, context.DeadlineExceeded).WithRequestId(requestID)
+	backoff := coreerrors.NewCacheError(cache.ErrRefreshInBackoff.Code, cache.ErrRefreshInBackoff.Message, cause)
+	p := &fakeProvider{get: func(context.Context) (credential.IDaaSCredential, error) {
+		return nil, fmt.Errorf("%s: %w", private, backoff)
+	}}
+	h := &fakeHTTP{}
+	_, err := newClient(t, p, h).GetAPIKey(context.Background(), "key")
+	var timeout *coreerrors.HttpError
+	if h.calls != 0 || !errors.Is(err, cache.ErrRefreshInBackoff) ||
+		!errors.As(err, &timeout) || timeout.Code != constants.ReadTimeOut ||
+		!errors.Is(err, context.DeadlineExceeded) || coreerrors.RequestIdOf(err) != requestID {
+		t.Fatalf("wrapped backoff lost its diagnostics: %v", err)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), private) {
+		t.Fatal("wrapped backoff exposed private diagnostics")
+	}
+}
+
+// multiCauseError exercises PAM's multi-cause traversal on Go 1.18.
+type multiCauseError []error
+
+func (e multiCauseError) Error() string   { return fmt.Sprint([]error(e)) }
+func (e multiCauseError) Unwrap() []error { return e }
+
+func TestDependencyErrorLimitsWideJoinedCauses(t *testing.T) {
+	const private = "private-nested-provider-material"
+	causes := make(multiCauseError, 65)
+	for i := range causes {
+		causes[i] = coreerrors.NewHttpError(constants.ReadTimeOut, private, 0, nil)
+	}
+	p := &fakeProvider{get: func(context.Context) (credential.IDaaSCredential, error) {
+		return nil, causes
+	}}
+	_, err := newClient(t, p, &fakeHTTP{}).GetAPIKey(context.Background(), "key")
+	if !coreerrors.HasCode(err, "TransportError") || strings.Contains(err.Error(), private) {
+		t.Fatalf("oversized dependency error was not safely bounded: %v", err)
 	}
 }
 

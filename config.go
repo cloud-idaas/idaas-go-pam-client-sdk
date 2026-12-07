@@ -60,6 +60,16 @@ func NewDefaultClient() (*Client, error) {
 // Serialize Core initialization/reset with factory-backed construction and
 // recreate affected clients after rebuilding Core.
 func NewClient(cfg Config) (*Client, error) {
+	return NewClientWithProxy(cfg, nil)
+}
+
+// NewClientWithProxy constructs a client with independent HTTPS proxy settings.
+// Nil inherits the Core proxy snapshot when Core supplies required settings,
+// selecting direct routing if the Core transport has no snapshot. Fully explicit
+// clients resolve environment settings. A non-nil proxy overrides inheritance.
+// Configuration is copied and routing is frozen when the client is constructed.
+func NewClientWithProxy(cfg Config, proxy *coreconfig.ProxyConfiguration) (*Client, error) {
+	proxy = proxy.Clone()
 	if err := validateExplicitConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -83,7 +93,18 @@ func NewClient(cfg Config) (*Client, error) {
 			cfg.IDaaSInstanceID = snapshot.InstanceId
 		}
 		if cfg.HTTPConfiguration == nil {
-			cfg.HTTPConfiguration = snapshot.HttpConfiguration
+			if snapshot.HttpConfiguration != nil {
+				cfg.HTTPConfiguration = snapshot.HttpConfiguration.Clone()
+			} else {
+				cfg.HTTPConfiguration = coreconfig.DefaultHttpConfiguration()
+			}
+		}
+		if proxy == nil {
+			proxy = f.GetProxyConfig()
+			if proxy == nil {
+				direct := false
+				proxy = &coreconfig.ProxyConfiguration{UseHttpsProxy: &direct}
+			}
 		}
 		if getCredential == nil {
 			p := &scopeProvider{resolve: func() (coreprovider.IDaaSCredentialProvider, error) {
@@ -108,7 +129,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	httpConfig := coreconfig.DefaultHttpConfiguration()
 	if cfg.HTTPConfiguration != nil {
-		*httpConfig = *cfg.HTTPConfiguration
+		httpConfig = cfg.HTTPConfiguration.Clone()
 		httpConfig.ApplyDefaults()
 	}
 	if err := validateHTTPConfig(httpConfig); err != nil {
@@ -120,7 +141,11 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	ownedHTTP := cfg.HTTPClient == nil
 	if ownedHTTP {
-		cfg.HTTPClient = corehttp.NewDefaultHttpClientWithOptions(httpConfig.ConnectTimeout, httpConfig.ReadTimeout, httpConfig.UnsafeIgnoreSSLCert)
+		httpClient, err := corehttp.NewDefaultHttpClientWithProxy(httpConfig, proxy)
+		if err != nil {
+			return nil, err
+		}
+		cfg.HTTPClient = httpClient
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = corelogger.Default()
@@ -162,15 +187,24 @@ func validateHTTPConfig(cfg *coreconfig.HttpConfiguration) error {
 	return coreconfig.ValidateUserAgentConfiguration(cfg)
 }
 
+func hasControlChars(raw string) bool {
+	for _, r := range raw {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeEndpoint(raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) != raw {
+	if strings.Trim(raw, " ") == "" || strings.Trim(raw, " ") != raw || hasControlChars(raw) {
 		return "", configError("DeveloperAPIEndpoint must be a valid HTTPS endpoint")
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+	if err != nil || u.Hostname() == "" || u.Port() == "0" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		u.Scheme != "https" {
 		return "", configError("DeveloperAPIEndpoint must be an HTTPS endpoint without user info, query, or fragment")
 	}

@@ -4,6 +4,8 @@
     "go": {
       "type": "Client",
       "explicit": "NewClient",
+      "proxyExplicit": "NewClientWithProxy",
+      "proxyBuilder": "ProxyConfiguration",
       "default": "NewDefaultClient",
       "builderType": "Builder",
       "builderFactory": "NewBuilder",

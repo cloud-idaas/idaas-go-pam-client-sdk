@@ -2,8 +2,9 @@
 
 ## API and documentation
 
-- Verify the 11 business operations and all three construction entry points
-  against the public contract.
+- Verify the 11 business operations and the `NewDefaultClient`, `NewClient`,
+  `NewClientWithProxy` and `NewBuilder` entry points against the public contract,
+  including Builder's `ProxyConfiguration` option and proxy inheritance/override behavior.
 - Check optional-value behavior, time units, error classification, Request IDs,
   concurrency and resource ownership.
 - Align the bilingual READMEs, package documentation, configuration template
