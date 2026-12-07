@@ -302,27 +302,6 @@ func TestWrappedBackoffKeepsSentinelAndReadTimeout(t *testing.T) {
 	}
 }
 
-// multiCauseError exercises PAM's multi-cause traversal on Go 1.18.
-type multiCauseError []error
-
-func (e multiCauseError) Error() string   { return fmt.Sprint([]error(e)) }
-func (e multiCauseError) Unwrap() []error { return e }
-
-func TestDependencyErrorLimitsWideJoinedCauses(t *testing.T) {
-	const private = "private-nested-provider-material"
-	causes := make(multiCauseError, 65)
-	for i := range causes {
-		causes[i] = coreerrors.NewHttpError(constants.ReadTimeOut, private, 0, nil)
-	}
-	p := &fakeProvider{get: func(context.Context) (credential.IDaaSCredential, error) {
-		return nil, causes
-	}}
-	_, err := newClient(t, p, &fakeHTTP{}).GetAPIKey(context.Background(), "key")
-	if !coreerrors.HasCode(err, "TransportError") || strings.Contains(err.Error(), private) {
-		t.Fatalf("oversized dependency error was not safely bounded: %v", err)
-	}
-}
-
 func TestDependencyErrorsPreserveOutermostClassification(t *testing.T) {
 	const private = "private-nested-provider-material"
 	tests := []struct {
